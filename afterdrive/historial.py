@@ -396,7 +396,7 @@ def destino_hubspot(coleccion: str, item_id: str, base=None) -> dict | None:
 
     if coleccion not in COLECCIONES_CON_ESTADO:
         raise ErrorHistorial("Solo las notas generadas se envían a HubSpot.")
-    doc = _base(base)[coleccion].find_one({"_id": _oid(item_id)}, {"regiones": 1, "categorias": 1, "hubspot_autor_id": 1})
+    doc = _base(base)[coleccion].find_one({"_id": _oid(item_id)}, {"idioma": 1, "regiones": 1, "categorias": 1, "hubspot_autor_id": 1})
     if not doc:
         return None
     lugar = hubspot.destino(doc)

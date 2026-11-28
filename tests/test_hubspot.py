@@ -38,6 +38,8 @@ def hs(monkeypatch):
 
     def fake(metodo):
         def f(url, json=None, headers=None, timeout=None, params=None):
+            if (params or {}).get("slug__icontains"):   # búsqueda anti-duplicados
+                return Resp(200, {"results": respuesta.get("ya_creados", [])})
             llamadas.append({"metodo": metodo, "url": url, "json": json, "headers": headers})
             return Resp(respuesta["status"], respuesta["body"])
         return f
@@ -254,6 +256,25 @@ def sin_forzar(monkeypatch):
     monkeypatch.delenv("HUBSPOT_BLOG_PRUEBAS", raising=False)
 
 
+def test_el_original_firma_con_la_version_del_autor_en_el_idioma_de_la_nota(hs, sin_forzar, monkeypatch):
+    # Se eligió [ES] Lena para una nota en portugués: sale firmada por [PT] Lena.
+    llamadas, _ = hs
+    monkeypatch.setattr(hubspot, "_autores_hubspot", lambda: [
+        {"id": "10", "language": "pt-br", "fullName": "[PT] Lena"},
+        {"id": "11", "language": "es", "fullName": "[ES] Lena", "translatedFromId": "10"}])
+    hubspot.enviar({"_id": ObjectId(), "contenido": NOTA, "idioma": "pt", "hubspot_autor_id": "11"})
+    assert llamadas[-1]["json"]["blogAuthorId"] == "10"
+
+
+def test_si_el_original_ya_estaba_en_hubspot_sin_id_guardado_lo_actualiza_y_no_crea_otro(hs, sin_forzar):
+    llamadas, respuesta = hs
+    nota_id = ObjectId()
+    respuesta["ya_creados"] = [{"id": "777", "contentGroupId": hubspot.BLOGS["es"][0],
+                                "slug": f"es/blog/frenos-{str(nota_id)[-6:]}"}]
+    hubspot.enviar({"_id": nota_id, "contenido": NOTA, "regiones": ["argentina"]})
+    assert [(c["metodo"], c["url"]) for c in llamadas] == [("patch", f"{hubspot.API}/777")]
+
+
 @pytest.mark.parametrize("regiones, blog, autor", [
     ([], "41065736183", "37798507784"),
     (["argentina"], "41065736183", "37798507784"),
@@ -299,7 +320,7 @@ def test_cada_categoria_tiene_su_etiqueta_en_los_tres_idiomas():
 def test_el_autor_elegido_manda_y_el_reenvio_no_cambia_el_blog(hs, sin_forzar):
     llamadas, _ = hs
     hubspot.enviar({"_id": ObjectId(), "contenido": NOTA, "hubspot_autor_id": "555", "hubspot": {"id": "999"}})
-    c = llamadas[0]["json"]
+    c = llamadas[-1]["json"]
     assert c["blogAuthorId"] == "555" and "contentGroupId" not in c and "slug" not in c
 
 

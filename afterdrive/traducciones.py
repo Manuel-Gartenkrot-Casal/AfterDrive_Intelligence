@@ -233,7 +233,7 @@ def encolar(coleccion: str, item_id: str) -> dict | None:
 
     if not activas() or coleccion not in historial.COLECCIONES_CON_ESTADO:
         return None
-    doc = _db.db[coleccion].find_one({"_id": ObjectId(item_id)}, {"regiones": 1, "hubspot": 1})
+    doc = _db.db[coleccion].find_one({"_id": ObjectId(item_id)}, {"idioma": 1, "regiones": 1, "hubspot": 1})
     idiomas = idiomas_destino(doc or {})
     if not doc or not (doc.get("hubspot") or {}).get("id") or not idiomas:
         return None

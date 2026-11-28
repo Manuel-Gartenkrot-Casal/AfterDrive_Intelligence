@@ -74,7 +74,7 @@ def _propias(base, idioma: str) -> list[NotaBlog]:
 
     docs = base["notas_fase2"].find(
         {"estado": ESTADO_PUBLICADO, "hubspot.url": {"$regex": "^https://"}},
-        {"contenido": 1, "regiones": 1, "categorias": 1, "hubspot": 1, "embedding": 1, "embedding_modelo": 1},
+        {"contenido": 1, "idioma": 1, "regiones": 1, "categorias": 1, "hubspot": 1, "embedding": 1, "embedding_modelo": 1},
     ).sort("publicado_en", -1).limit(CANDIDATAS_MAX)
     notas = []
     for d in docs:

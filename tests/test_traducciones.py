@@ -173,6 +173,8 @@ def hs(monkeypatch):
 
     def fake(metodo):
         def f(url, json=None, headers=None, timeout=None, params=None):
+            if (params or {}).get("slug__icontains"):   # búsqueda anti-duplicados
+                return respuestas.get(("buscar", ""), Resp(200, {"results": []}))
             llamadas.append({"metodo": metodo, "url": url, "json": json})
             for (m, fin), resp in respuestas.items():
                 if m == metodo and url.endswith(fin):
@@ -199,6 +201,25 @@ def test_crea_la_variacion_de_idioma_y_le_pone_el_texto_traducido(hs):
     assert c["name"] == "Freios: a demanda cresce na Argentina" and c["state"] == "DRAFT"
     assert c["blogAuthorId"] == hubspot.AUTOR_POR_DEFECTO["pt"] and c["tagIds"] == [hubspot.ETIQUETAS["autopartes"][1]]
     assert c["slug"].endswith("293a4b-pt") and c["featuredImage"] == "https://hs/f.jpg"
+
+
+def test_si_la_traduccion_ya_estaba_en_hubspot_sin_id_guardado_la_completa_y_no_crea_otra(hs):
+    # Un timeout después de crear la variación: el id no se guardó, pero el post existe.
+    llamadas, respuestas = hs
+    respuestas[("buscar", "")] = Resp(200, {"results": [
+        {"id": "otro", "language": "pt-br", "translatedFromId": "999", "slug": "pt/blog/x-293a4b"},  # otra nota
+        {"id": "333", "language": "pt-br", "translatedFromId": "111", "slug": "pt/blog/frenos-293a4b"}]})
+    r = hubspot.enviar_traduccion(DOC, "pt", NOTA_PT, "111")
+    assert r["id"] == "333" and r["vinculada"] is True
+    assert [(c["metodo"], c["url"].rsplit("/", 1)[-1]) for c in llamadas] == [("patch", "333")]
+
+
+def test_si_no_se_puede_buscar_si_ya_existe_no_sube_nada(hs):
+    llamadas, respuestas = hs
+    respuestas[("buscar", "")] = Resp(500, {"message": "caído"})
+    with pytest.raises(hubspot.ErrorHubSpot):
+        hubspot.enviar_traduccion(DOC, "pt", NOTA_PT, "111")
+    assert llamadas == []
 
 
 def test_si_no_hay_variacion_crea_un_borrador_en_el_blog_del_idioma_y_lo_vincula(hs):

@@ -229,24 +229,24 @@ def autor_en_idioma(autor_id: str, cod: str, lista: list[dict] | None = None) ->
     return None
 
 
-def autor_traduccion(nota: dict, cod: str) -> str:
+def autor_traduccion(nota: dict, cod: str, si_no: str | None = None) -> str:
     """Quién firma la versión en `cod`: el equivalente del autor elegido para el original.
 
     Antes las traducciones firmaban siempre con el autor por defecto de cada idioma,
     aunque el original lo firmara otra persona. Sin autor elegido, o si HubSpot no
-    responde o esa persona no tiene versión en ese idioma, el autor por defecto.
+    responde o esa persona no tiene versión en ese idioma, `si_no` o el autor por defecto.
     """
     elegido = nota.get("hubspot_autor_id")
     if elegido:
         try:
             equivalente = autor_en_idioma(str(elegido), cod)
         except ErrorHubSpot as e:
-            print(f"  [AVISO] No se pudo buscar el autor en {cod}: {e}. Se usa el autor por defecto.", flush=True)
+            print(f"  [AVISO] No se pudo buscar el autor en {cod}: {e}.", flush=True)
             equivalente = None
         if equivalente:
             return equivalente
-        print(f"  [AVISO] El autor elegido no tiene versión en {cod}: se usa el autor por defecto.", flush=True)
-    return AUTOR_POR_DEFECTO[cod]
+        print(f"  [AVISO] No se encontró la versión en {cod} del autor elegido.", flush=True)
+    return si_no or AUTOR_POR_DEFECTO[cod]
 
 
 def _slug(texto: str, sufijo: str = "") -> str:
@@ -490,6 +490,24 @@ def vista_previa(nota: dict) -> dict:
     }
 
 
+def _ya_creado(nota: dict, coincide) -> dict | None:
+    """El post de esta nota que ya está en HubSpot aunque no se haya guardado su id
+    (un timeout después de crearlo, un corte): así un reintento no lo duplica.
+    Los slugs llevan los últimos 6 caracteres del id de la nota. Si no se puede
+    buscar, falla: mejor no subir que subir dos veces."""
+    id6 = str(nota.get("_id", ""))[-6:]
+    if not id6:
+        return None
+    try:
+        resp = _transporte["get"](API, params={"slug__icontains": id6, "archived": "false", "limit": 100},
+                                  headers=_headers(), timeout=TIMEOUT_S)
+    except requests.RequestException as e:
+        raise ErrorHubSpot(f"No se pudo conectar con HubSpot: {e}") from e
+    if resp.status_code >= 400:
+        raise _error(resp)
+    return next((p for p in (resp.json() or {}).get("results", []) if coincide(p, id6)), None)
+
+
 def enviar(nota: dict, publicar: bool = False) -> dict:
     """Crea (o actualiza) el post de la Nota en HubSpot, como borrador o publicado.
 
@@ -508,10 +526,15 @@ def enviar(nota: dict, publicar: bool = False) -> dict:
         "state": "PUBLISHED" if publicar else "DRAFT",
     }
     previo = (nota.get("hubspot") or {}).get("id")
+    if not previo:
+        creado = _ya_creado(nota, lambda p, id6: str(p.get("contentGroupId")) == str(lugar["blog_id"])
+                            and str(p.get("slug", "")).endswith(f"-{id6}"))
+        previo = str(creado["id"]) if creado else None
     # Al actualizar, autor y etiquetas solo si vienen de acá: no pisar lo que el
     # equipo haya cambiado a mano en HubSpot.
     if not previo or nota.get("hubspot_autor_id"):
-        cuerpo["blogAuthorId"] = lugar["autor_id"]
+        # La versión del autor en el idioma de la nota, aunque se haya elegido la de otro idioma.
+        cuerpo["blogAuthorId"] = autor_traduccion(nota, lugar["idioma"], si_no=lugar["autor_id"])
     if lugar["tag_ids"]:
         cuerpo["tagIds"] = lugar["tag_ids"]
     imagen = _imagen(nota, partes["titulo"])
@@ -607,6 +630,15 @@ def enviar_traduccion(nota: dict, cod: str, contenido: str, primario_id: str, pr
     cuerpo["blogAuthorId"] = autor_traduccion(nota, cod)
     if categorias:
         cuerpo["tagIds"] = [ETIQUETAS[c][_COLUMNA[cod]] for c in categorias]
+    creado = _ya_creado(nota, lambda p, id6: str(p.get("slug", "")).endswith(f"-{id6}-{cod}") or (
+        str(p.get("translatedFromId") or "") == str(primario_id) and _idioma_base(p.get("language")) == cod))
+    if creado:
+        # Ya existía (se creó y no se llegó a guardar): se completa ese, no se crea otro.
+        resp = _llamar("patch", f"{API}/{creado['id']}", cuerpo)
+        if resp.status_code >= 400:
+            raise ErrorHubSpotParcial(str(_error(resp)), str(creado["id"]))
+        return {**_resultado(resp.json(), cuerpo, {"id": str(creado["id"])}),
+                "vinculada": bool(creado.get("translatedFromId")), "aviso": ""}
     cuerpo["slug"] = _slug(partes["titulo"], f"{str(nota.get('_id', ''))[-6:]}-{cod}")
     forzado = blog_pruebas()
     if forzado:
