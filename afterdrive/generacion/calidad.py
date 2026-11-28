@@ -182,8 +182,9 @@ def _estilo_es(texto: str, hallazgos: list[Hallazgo]) -> None:
 
 
 def revisar(texto: str, voz: Voz, faq: bool = True, palabra_clave: str = "",
-            dominio_blog: str = "afterdrive.alephee.com") -> Revision:
-    """Controles de estilo y SEO. `faq=False` para el modo compacto (modelos chicos)."""
+            dominio_blog: str = "afterdrive.alephee.com", implicancias: bool = True) -> Revision:
+    """Controles de estilo y SEO. `faq=False` para el modo compacto (modelos chicos).
+    `implicancias=False` (y faq=False) para los casos de éxito, que no llevan secciones fijas."""
     r = Revision()
     h = r.hallazgos
     p = partes(texto)
@@ -198,7 +199,7 @@ def revisar(texto: str, voz: Voz, faq: bool = True, palabra_clave: str = "",
     elif len(p.meta) > META_MAX:
         h.append(Hallazgo("meta_larga", f"La meta description tiene {len(p.meta)} caracteres (máximo {META_MAX})."))
 
-    if not _tiene_seccion(p, voz.titulo_implicancias):
+    if implicancias and not _tiene_seccion(p, voz.titulo_implicancias):
         h.append(Hallazgo("sin_implicancias", f"Falta la sección \"{voz.titulo_implicancias}\".", grave=True))
     preguntas = _faq(p, voz.titulo_faq) if faq else 0
     if faq and preguntas < 2:

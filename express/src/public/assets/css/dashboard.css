@@ -3797,7 +3797,20 @@ html[data-modo="cliente"] .terminal { display: none !important; }
 .carpeta-dos .input-field { width: 100%; }
 .carpeta-fila { align-items: flex-start; }
 .carpeta-texto { margin: 4px 0 0; font-size: 0.82rem; line-height: 1.5; color: var(--text-mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Web del cliente y "Generar nota con esta carpeta" (pipeline de cliente, sin noticias). */
+.carpeta-web { margin-bottom: 20px; }
+.carpeta-web .control-label { display: block; margin-bottom: 8px; }
+.carpeta-web .input-row .input-field { flex: 1 1 auto; }
+.carpeta-web .section-sub { margin: 6px 0 0; }
+.carpeta-elegir { margin-top: 3px; flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--accent, currentColor); }
+.carpeta-generar { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+.carpeta-generar h3 { margin: 0; }
+.carpeta-generar .section-sub { margin: 0; }
+.carpeta-generar .btn { align-self: flex-start; }
+.carpeta-tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.carpeta-tres .select-field { width: 100%; }
+.carpetas-paneles:disabled .carpeta-generar, .carpetas-paneles:disabled .carpeta-web { opacity: 0.5; }
 @media (max-width: 900px) {
   .carpetas-seccion { padding: 16px; }
-  .carpetas-seccion .fuentes-cols, .carpeta-dos { grid-template-columns: minmax(0, 1fr); }
+  .carpetas-seccion .fuentes-cols, .carpeta-dos, .carpeta-tres { grid-template-columns: minmax(0, 1fr); }
 }

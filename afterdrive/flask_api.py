@@ -1485,10 +1485,21 @@ def fase2_importar_clientes():
 
 @app.route("/api/fase2/clientes/<slug>", methods=["PATCH"])
 def fase2_modo_cliente(slug: str):
-    """Cambia si un cliente se puede nombrar: {"modo": "mencionar" | "no_mencionar"}."""
+    """Cambia si un cliente se puede nombrar: {"modo": "mencionar" | "no_mencionar"}, o su web: {"url"}."""
     from afterdrive import clientes, config_store
     from afterdrive.db import col_clientes
     body = request.get_json(silent=True) or {}
+    if "url" in body and "modo" not in body:
+        # La web del cliente: fuente y enlace de sus notas (nota_cliente.py). Vacía la borra.
+        url = body["url"].strip() if isinstance(body["url"], str) else None
+        if url is None or len(url) > 500 or (url and not re.fullmatch(r"https?://[^\s]+\.[^\s]+", url)):
+            return jsonify({"success": False, "error": "La web tiene que empezar con http:// o https://."}), 400
+        from afterdrive.ingesta.scraper import url_publica
+        if url and not url_publica(url):
+            return jsonify({"success": False, "error": "La web tiene que ser una dirección pública."}), 400
+        if not col_clientes.update_one({"slug": slug}, {"$set": {"url": url}}).matched_count:
+            return jsonify({"success": False, "error": "Cliente no encontrado."}), 404
+        return jsonify({"success": True, "slug": slug, "url": url})
     modo = body.get("modo")
     if modo not in clientes.MODOS:
         return jsonify({"success": False, "error": "Modo inválido: mencionar o no_mencionar."}), 400
@@ -1591,7 +1602,23 @@ def _argv_generar(body: dict):
         return None, (jsonify({"success": False,
                                "error": f"Las indicaciones son muy largas (máximo {_INDICACIONES_MAX} caracteres)."}), 400)
 
+    # Nota de cliente (nota_cliente.py): sale solo de la carpeta y la web de un cliente.
+    # Casos de éxito siempre va por ahí: sin cliente no hay caso que contar.
+    cliente_solo = body.get("cliente_solo") or ""
+    entradas = body.get("entradas") or []
+    if not isinstance(cliente_solo, str) or not isinstance(entradas, list) \
+            or not all(isinstance(e, str) and re.fullmatch(r"[0-9a-f]{24}", e) for e in entradas):
+        return None, (jsonify({"success": False, "error": "Parámetros 'cliente_solo' o 'entradas' inválidos."}), 400)
+    if "casos-de-exito" in listas["categorias"] and not cliente_solo:
+        return None, (jsonify({"success": False, "error": "Un caso de éxito necesita un cliente: elegí uno."}), 400)
+    if cliente_solo and not _cliente_existe(cliente_solo):
+        return None, (jsonify({"success": False, "error": "Cliente no encontrado."}), 404)
+
     extra = []
+    if cliente_solo:
+        extra.append(f"--cliente-solo={cliente_solo}")
+        if entradas:
+            extra += ["--entradas", *entradas]
     for clave in ("categorias", "clientes", "regiones"):
         if listas[clave]:
             extra += [f"--{clave}", *listas[clave]]

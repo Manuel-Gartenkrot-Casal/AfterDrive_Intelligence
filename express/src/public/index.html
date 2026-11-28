@@ -697,6 +697,14 @@
       </div>
       <fieldset class="carpetas-paneles" id="carpeta-paneles" disabled>
         <legend class="sr-only">Contenido de la carpeta</legend>
+        <form class="carpeta-web" onsubmit="guardarWebCarpeta(event)">
+          <label class="control-label" for="carpeta-web">Web del cliente</label>
+          <div class="input-row">
+            <input type="url" id="carpeta-web" class="input-field" maxlength="500" placeholder="https://www.cliente.com" />
+            <button type="submit" class="btn">Guardar web</button>
+          </div>
+          <p class="section-sub">Sus notas la leen como fuente y la enlazan.</p>
+        </form>
         <div class="fuentes-cols">
           <section class="fuentes-col fuentes-panel" aria-labelledby="carpeta-t-datos">
             <div class="fuentes-panel-head">
@@ -745,6 +753,26 @@
             <div class="fuentes-lista" id="carpeta-eventos"></div>
           </section>
         </div>
+        <form class="fuentes-panel carpeta-generar" onsubmit="generarDesdeCarpeta(event)">
+          <h3>Generar nota con esta carpeta</h3>
+          <p class="section-sub">Sale solo de los datos y eventos que tildes y de la web del cliente, sin noticias.</p>
+          <div class="carpeta-tres">
+            <div>
+              <label class="control-label" for="carpeta-g-categoria">Categoría</label>
+              <select id="carpeta-g-categoria" class="select-field"><option value="casos-de-exito">Casos de éxito</option></select>
+            </div>
+            <div>
+              <label class="control-label" for="carpeta-g-persona">Tono</label>
+              <select id="carpeta-g-persona" class="select-field"></select>
+            </div>
+            <div>
+              <label class="control-label" for="carpeta-g-largo">Largo</label>
+              <select id="carpeta-g-largo" class="select-field"></select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-carpeta-generar">Generar nota</button>
+          <div class="feedback" id="carpeta-fb-generar" role="status"></div>
+        </form>
       </fieldset>
     </section>
 

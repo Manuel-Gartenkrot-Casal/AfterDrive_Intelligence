@@ -55,6 +55,7 @@ from afterdrive.generacion import (
     imagen_destacada,
     imagenes_respaldo,
     juez,
+    nota_cliente,
     notas_blog,
     plan,
     verificacion,
@@ -115,6 +116,7 @@ def _build_system_prompt(
     prohibidos: list[dict] | None = None,
     piezas: dict | None = None,
     idioma: str | None = None,
+    cliente: dict | None = None,
 ) -> str:
     ajustes = ajustes or llm.Redaccion()
     base = redaccion.system_prompt(
@@ -125,6 +127,7 @@ def _build_system_prompt(
         puntapie_url=puntapie_url,
         idioma=idioma or redaccion.idioma_principal(),
         piezas=piezas,
+        secciones_fijas=not nota_cliente.sin_secciones_fijas(cliente, categorias),
     )
     extra = []
     if regiones:
@@ -139,7 +142,10 @@ def _build_system_prompt(
             f"- Categorías: {', '.join(nombres)}. La nota tiene que encuadrarse en ellas, respetando la "
             "estructura de secciones de arriba."
         )
-    if clientes:
+    if cliente:
+        # Nota de cliente (nota_cliente.py): sus reglas mandan sobre las generales.
+        extra += nota_cliente.reglas(cliente, categorias)
+    elif clientes:
         extra.append(
             "- Clientes a mencionar como casos o ejemplos del sector, con contexto real y sin tono "
             f"publicitario:\n{_formatear_clientes(clientes)}"
@@ -461,7 +467,7 @@ class _Version:
 
 def _revisar(texto: str, noticias: list, extra: str, voz, compacto: bool, palabra_clave: str,
              permitidas: tuple, recientes: list[dict], umbral: int | None,
-             prohibidos: list[dict] | None = None) -> _Version:
+             prohibidos: list[dict] | None = None, sin_fijas: bool = False) -> _Version:
     from afterdrive.ia.lm_studio import evaluar_lineamientos
 
     texto, quitados = verificacion.sanear_enlaces(texto, noticias, permitidas, DOMINIOS_PROPIOS)
@@ -469,7 +475,8 @@ def _revisar(texto: str, noticias: list, extra: str, voz, compacto: bool, palabr
         print(f"  [AVISO] Se quitaron {len(quitados)} enlace(s) a URLs que no salen de las noticias.", flush=True)
     print("  Verificando los datos contra las noticias...", flush=True)
     v = verificacion.verificar(texto, noticias, extra=extra)
-    revision = calidad.revisar(texto, voz, faq=not compacto, palabra_clave=palabra_clave)
+    revision = calidad.revisar(texto, voz, faq=not compacto and not sin_fijas, palabra_clave=palabra_clave,
+                               implicancias=not sin_fijas)
     print("  Evaluando calidad...", flush=True)
     evaluacion = evaluar_lineamientos(texto)
     if evaluacion.get("error"):
@@ -522,21 +529,25 @@ def generar_nota(
     regiones: list[str] | None = None,
     largo: str = redaccion.LARGO_DEFAULT,
     indicaciones: str | None = None,
+    cliente_solo: str | None = None,
+    entradas: list[str] | None = None,
 ) -> dict:
     """Genera, revisa y guarda una Nota. Lo que gasta la API paga queda en la nota (costo).
 
     `indicaciones`: texto libre de la caja de Crear nota (enfoque, tono, qué destacar).
     Sin `tema`, usa el primero de la lista de temas (config_store.get_temas) y lo descarta si la nota se guarda.
+    `cliente_solo`: slug de un cliente: la nota sale solo de su carpeta (`entradas`: ids elegidos, o todas)
+    y de su web, sin noticias (nota_cliente.py). No toma temas de la lista.
     """
     de_lista = None
-    if not (tema or "").strip():
+    if not (tema or "").strip() and not cliente_solo:
         temas = config_store.get_temas()
         if temas:
             tema = de_lista = temas[0]
             print(f"  Tema de la lista: {tema} (quedan {len(temas) - 1} después de esta)", flush=True)
     with consumo.medir() as costo:
         resultado = _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regiones, largo, costo,
-                                  indicaciones)
+                                  indicaciones, cliente_solo, entradas)
     if de_lista and resultado.get("success"):
         try:
             config_store.descartar_tema(de_lista)
@@ -548,33 +559,8 @@ def generar_nota(
     return resultado
 
 
-def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regiones, largo, costo,
-                  indicaciones=None) -> dict:
-    from afterdrive import prompts_ia
-
-    prompts = prompts_ia.instantanea()
-    clientes_ids = clientes_ids or []
-    regiones = regiones or []
-    indicaciones = (indicaciones or "").strip()[:INDICACIONES_MAX] or None
-    if indicaciones:
-        print(f"  Indicaciones del equipo: {indicaciones[:120]}", flush=True)
-    ajustes = llm.ajustes_redaccion()
-    # Todas las notas se escriben en el idioma principal (portugués); las
-    # regiones eligen el mercado. Las otras versiones se traducen al final.
-    idioma = redaccion.idioma_principal()
-    voz = redaccion.voz_de_idioma(idioma)
-
-    clientes_docs = []
-    for cid in clientes_ids:
-        doc = clientes.buscar(col_clientes, cid)
-        if doc and clientes.modo(doc) == clientes.MENCIONAR:
-            clientes_docs.append(doc)
-
-    # Empresas que ninguna nota puede nombrar: se avisa en el prompt, se dejan afuera las
-    # noticias que las tienen en el título y se revisa el texto escrito.
-    prohibidos = clientes.no_mencionar(col_clientes)
-    if prohibidos:
-        print(f"  Empresas que no se pueden nombrar: {len(prohibidos)}", flush=True)
+def _noticias_y_archivo(categorias, tema, regiones, prohibidos, ajustes) -> tuple[list, list]:
+    """Las noticias de contexto y las del archivo (pipeline de noticias)."""
     noticias = contexto_noticias.seleccionar(_consulta(categorias, tema, regiones),
                                              limite=NOTICIAS_POR_NOTA + (3 if prohibidos else 0))
     if prohibidos:
@@ -600,13 +586,68 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
         archivo = [n for n in archivo if not clientes.nombrados(n.titulo, prohibidos)]
     for n in archivo:
         print(f"  Archivo ({contexto_noticias.antiguedad(n.antiguedad_dias)}): {n.titulo[:80]}", flush=True)
+    return noticias, archivo
+
+
+def _orden_juzgada(version: "_Version", juicio: dict) -> tuple:
+    """Para quedarse con la mejor versión de una nota de cliente: menos problemas objetivos (datos sin
+    respaldo, empresas prohibidas…), después la que el juez aprueba, después mejor nota."""
+    return (len(version.codigos), not juicio.get("pasa"), -(juicio.get("calificacion") or 0), *version.orden)
+
+
+def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regiones, largo, costo,
+                  indicaciones=None, cliente_solo=None, entradas=None) -> dict:
+    from afterdrive import prompts_ia
+
+    prompts = prompts_ia.instantanea()
+    clientes_ids = clientes_ids or []
+    regiones = regiones or []
+    indicaciones = (indicaciones or "").strip()[:INDICACIONES_MAX] or None
+    if indicaciones:
+        print(f"  Indicaciones del equipo: {indicaciones[:120]}", flush=True)
+    ajustes = llm.ajustes_redaccion()
+    # Todas las notas se escriben en el idioma principal (portugués); las
+    # regiones eligen el mercado. Las otras versiones se traducen al final.
+    idioma = redaccion.idioma_principal()
+    voz = redaccion.voz_de_idioma(idioma)
+
+    clientes_docs = []
+    for cid in clientes_ids:
+        doc = clientes.buscar(col_clientes, cid)
+        if doc and clientes.modo(doc) == clientes.MENCIONAR:
+            clientes_docs.append(doc)
+
+    # Empresas que ninguna nota puede nombrar: se avisa en el prompt, se dejan afuera las
+    # noticias que las tienen en el título y se revisa el texto escrito.
+    prohibidos = clientes.no_mencionar(col_clientes)
+    if prohibidos:
+        print(f"  Empresas que no se pueden nombrar: {len(prohibidos)}", flush=True)
+
+    # Nota de cliente: sin noticias, archivo ni notas del blog; solo su carpeta y su web.
+    cliente = None
+    if cliente_solo:
+        cliente = clientes.buscar(col_clientes, cliente_solo)
+        if not cliente:
+            return {"success": False, "error": f"No existe el cliente '{cliente_solo}'."}
+        prompts["piezas"] = nota_cliente.piezas(persona, categorias, prompts["piezas"])
+        tema = tema or f"{cliente['nombre']}: su historia y lo que logró"
+        noticias, archivo = nota_cliente.material(cliente, entradas), []
+        print(f"  Nota de cliente: {cliente['nombre']} ({len(noticias)} fuente(s) propias)", flush=True)
+        for n in noticias:
+            print(f"    - {n.titulo[:80]}", flush=True)
+        if not noticias:
+            return {"success": False, "error": f"No hay información de {cliente['nombre']}: la carpeta no tiene "
+                                               "las entradas elegidas y su web no se pudo leer."}
+    else:
+        noticias, archivo = _noticias_y_archivo(categorias, tema, regiones, prohibidos, ajustes)
     con_archivo = noticias + archivo   # lo que respalda datos y enlaces al revisar
+    sin_fijas = nota_cliente.sin_secciones_fijas(cliente, categorias)   # casos de éxito: sin Implicancias ni FAQ
 
     ejemplos = get_ejemplos_por_tags(categorias, regiones=regiones or None, limit=EJEMPLOS_POR_CATEGORIA)
     ejemplos = ejemplos[: ajustes.max_ejemplos]
     # Notas de AfterDrive by Alephee para citar y enlazar, en el idioma de la nota.
-    blog = notas_blog.relacionadas(_consulta(categorias, tema, regiones), categorias,
-                                   idioma, limite=3 if ajustes.compacto else 4)
+    blog = [] if cliente else notas_blog.relacionadas(_consulta(categorias, tema, regiones), categorias,
+                                                      idioma, limite=3 if ajustes.compacto else 4)
     if blog:
         print(f"  Notas del blog para citar si encajan: {len(blog)}", flush=True)
     print(f"  Few-shot: {len(ejemplos)} ejemplo(s) cargado(s) para {categorias}", flush=True)
@@ -640,13 +681,15 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
         print(f"  Plan: {plan_nota['titulo']}", flush=True)
 
     system = _build_system_prompt(categorias, clientes_docs, puntapie_url, persona, regiones, ajustes, largo,
-                                  prohibidos, piezas=prompts["piezas"], idioma=idioma)
+                                  prohibidos, piezas=prompts["piezas"], idioma=idioma, cliente=cliente)
     user_msg = _build_user_prompt(noticias, ejemplos, categorias, tema, ajustes, cal.reglas, plan_nota,
                                   cal.aciertos, propios, blog, indicaciones, archivo)
 
     # Lo que dicen los resúmenes de las notas del blog también respalda datos (al citarlas).
-    extra = " ".join([_formatear_clientes(clientes_docs), tema or "", *(n.resumen for n in blog)])
-    permitidas = tuple(x for x in [puntapie_url, redaccion.alephee_url(), *(n.url for n in blog)] if x)
+    extra = " ".join([_formatear_clientes(clientes_docs + ([cliente] if cliente else [])), tema or "",
+                      *(n.resumen for n in blog)])
+    permitidas = tuple(x for x in [puntapie_url, redaccion.alephee_url(), *(n.url for n in blog),
+                                   (cliente or {}).get("url")] if x)
     palabra_clave = (plan_nota or {}).get("palabra_clave", "")
 
     # Hasta MAX_INTENTOS: si la nota no pasa el saneo o tiene un problema grave
@@ -689,7 +732,7 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
             continue
 
         version = _revisar(articulo, con_archivo, extra, voz, ajustes.compacto, palabra_clave, permitidas,
-                           recientes, cal.umbral, prohibidos)
+                           recientes, cal.umbral, prohibidos, sin_fijas)
         if mejor is None or version.orden < mejor.orden:
             mejor = version
         anterior = version
@@ -705,6 +748,42 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     if mejor is None:
         return {"success": False, "error": f"No se obtuvo una nota publicable: {motivo}"}
 
+    # Nota de cliente: el juez (más exigente) corre acá, dentro del bucle. Mientras no pase o
+    # tenga un problema objetivo, se corrige con sus motivos, hasta nota_cliente.MAX_RONDAS.
+    # Si no llega, queda la mejor versión con su juicio en contra: no se aprueba sola.
+    juicio, rondas_juez = None, 0
+    if cliente:
+        contexto_cli = _contexto(noticias, [], max_chars=juez.NOTICIAS_MAX)
+
+        def _juzgar(texto):
+            print("  Juzgando la nota (editor exigente de notas de cliente)...", flush=True)
+            return nota_cliente.juzgar(texto, contexto_cli, cliente, categorias, cal.reglas, prompts["referencia"])
+
+        actual, juicio = mejor, _juzgar(mejor.texto)
+        mejor_juicio = juicio
+        while (not juicio.get("pasa") or actual.codigos) and not juicio.get("error") \
+                and rondas_juez < nota_cliente.MAX_RONDAS:
+            rondas_juez += 1
+            pedidos = (nota_cliente.problemas_del_juicio(juicio) if not juicio.get("pasa") else []) + actual.problemas
+            print(f"  [WARN] El editor no la aprueba: {'; '.join(pedidos)[:200]}", flush=True)
+            print(f"  Corrigiendo la nota (ronda {rondas_juez}/{nota_cliente.MAX_RONDAS})...", flush=True)
+            texto = correccion.corregir(actual.texto, pedidos, contexto_cli, max_tokens=ajustes.max_tokens)
+            if texto is None:
+                break
+            actual = _revisar(texto, con_archivo, extra, voz, ajustes.compacto, palabra_clave, permitidas,
+                              recientes, cal.umbral, prohibidos, sin_fijas)
+            juicio = _juzgar(actual.texto)
+            if juicio.get("error"):
+                break
+            if _orden_juzgada(actual, juicio) < _orden_juzgada(mejor, mejor_juicio):
+                mejor, mejor_juicio = actual, juicio
+        juicio = mejor_juicio
+        if juicio.get("error"):
+            print(f"  [AVISO] {juicio['error']}", flush=True)
+        else:
+            print(f"  Juicio final: {'pasa' if juicio['pasa'] else 'NO pasa: queda para revisión manual'} "
+                  f"(sugiere {juicio['calificacion']}/5, {rondas_juez} ronda(s) de corrección)", flush=True)
+
     # Fuentes: las noticias citadas en el texto, las que respaldaron algún dato
     # y las que el plan asignó a una sección. Sin ninguna señal, todas.
     citadas = verificacion.urls_citadas(mejor.texto)
@@ -716,7 +795,9 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     ids_archivo = {id(n) for n in archivo}
     usadas = [n for n in usadas_todas if id(n) not in ids_archivo]   # la foto sale de las noticias frescas
     del_archivo = [n for n in usadas_todas if id(n) in ids_archivo]
-    articulo = verificacion.agregar_fuentes(mejor.texto, (usadas or noticias) + del_archivo, voz.titulo_fuentes)
+    # En una nota de cliente, Fuentes es solo su web (los datos de la carpeta no tienen enlace).
+    fuentes_nota = nota_cliente.web_de(noticias) if cliente else (usadas or noticias) + del_archivo
+    articulo = verificacion.agregar_fuentes(mejor.texto, fuentes_nota, voz.titulo_fuentes)
     evaluacion = mejor.evaluacion
 
     doc = {
@@ -744,7 +825,13 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
             "reescrita_por": reescrita_por if intentos > 1 else [],
             "problemas": mejor.codigos,
             "segundo_intento": segundo_intento or None,
+            **({"rondas_juez": rondas_juez} if cliente else {}),
         },
+        # "cliente": salió solo de la carpeta y la web del cliente (nota_cliente.py); "noticias": el de siempre.
+        "pipeline": "cliente" if cliente else "noticias",
+        **({"nota_cliente": {"slug": cliente.get("slug"), "nombre": cliente.get("nombre"),
+                             "web": cliente.get("url") or None, "entradas": entradas or "todas"}}
+           if cliente else {}),
         "verificacion": mejor.verificacion.como_dict(),
         "estilo": mejor.revision.como_dict()["hallazgos"],
         "seo": mejor.revision.seo,
@@ -785,7 +872,9 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     eleccion = imagen_destacada.elegir(
         usadas + [n for n in noticias if id(n) not in usadas_ids], titulo, (plan_nota or {}).get("angulo", ""),
         # Si las fotos de estas noticias no alcanzan, más noticias del mismo tema.
-        extra=lambda: contexto_noticias.seleccionar(_consulta(categorias, tema, regiones), limite=15),
+        # (En una nota de cliente no: serían fotos de noticias ajenas.)
+        extra=None if cliente else lambda: contexto_noticias.seleccionar(_consulta(categorias, tema, regiones),
+                                                                         limite=15),
         excluir=_fotos_de_otras_notas(),
         # Y si tampoco, bancos de imágenes: la nota no sale con menos fotos mientras haya de dónde sacar.
         respaldo=imagenes_respaldo.buscador(titulo, (plan_nota or {}).get("angulo", "")))
@@ -815,14 +904,17 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
                 if "portada" in veredicto:
                     f["imagen_portada"] = veredicto["portada"]
         return f
-    doc["fuentes"] = [_fuente(n) for n in noticias]
+    doc["fuentes"] = [_fuente(n) for n in (nota_cliente.web_de(noticias) if cliente else noticias)]
     # La bajada de cada foto del texto, en los tres idiomas (hubspot.py la pone debajo de la foto).
     if doc["imagenes_cuerpo"] and epigrafes.completar(doc, eleccion.veredictos):
         print(f"  Epígrafes de las fotos: {sum(1 for im in doc['imagenes_cuerpo'] if im.get('epigrafe'))}", flush=True)
     # Editor crítico (modelo de evaluación): calificación sugerida y si podría aprobarse sola.
-    print("  Juzgando la nota (editor crítico)...", flush=True)
-    doc["juicio"] = juez.juzgar(articulo, _contexto(noticias, archivo, max_chars=juez.NOTICIAS_MAX),
-                                cal.reglas, piezas=prompts["referencia"])
+    if cliente:
+        doc["juicio"] = juicio   # ya se juzgó en el bucle de arriba
+    else:
+        print("  Juzgando la nota (editor crítico)...", flush=True)
+        doc["juicio"] = juez.juzgar(articulo, _contexto(noticias, archivo, max_chars=juez.NOTICIAS_MAX),
+                                    cal.reglas, piezas=prompts["referencia"])
     if doc["juicio"].get("error"):
         print(f"  [AVISO] {doc['juicio']['error']}", flush=True)
     else:
@@ -845,7 +937,8 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     doc["costo"] = costo.como_dict()   # lo gastado hasta acá: todas las llamadas de esta nota
     guardada = col_notas_fase2.insert_one(dict(doc))  # copia: insert_one agrega un _id no serializable
     nota_id = getattr(guardada, "inserted_id", None)
-    contexto_noticias.marcar_usadas(noticias)
+    if not cliente:
+        contexto_noticias.marcar_usadas(noticias)
     print("[OK] Nota guardada en 'notas_fase2'.", flush=True)
 
     meta = {k: v for k, v in doc.items() if k not in ("embedding", "embedding_modelo", "prompts_prueba")}
@@ -885,6 +978,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--indicaciones", type=str, default=None,
                         help="Indicaciones libres para la IA (la caja de Crear nota)")
     parser.add_argument("--largo", choices=list(redaccion.LARGOS), default=redaccion.LARGO_DEFAULT)
+    parser.add_argument("--cliente-solo", default=None,
+                        help="Nota de cliente: sale solo de la carpeta y la web de este cliente (slug), sin noticias")
+    parser.add_argument("--entradas", nargs="+", default=[],
+                        help="Con --cliente-solo: ids de las entradas de la carpeta (sin esto, todas)")
     parser.add_argument("--rotar", action="store_true",
                         help="Rotación de categorías: usa 1 o 2 de las pedidas, las menos usadas últimamente")
     parser.add_argument("--regiones", nargs="+", choices=REGION_SLUGS, default=[],
@@ -905,6 +1002,8 @@ def main(argv: list[str] | None = None) -> int:
         indicaciones=args.indicaciones,
         regiones=args.regiones,
         largo=args.largo,
+        cliente_solo=args.cliente_solo,
+        entradas=args.entradas,
     )
 
     if not resultado.get("success"):

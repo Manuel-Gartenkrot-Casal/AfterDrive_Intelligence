@@ -115,8 +115,10 @@ def _lista(valor) -> list:
     return list(valor) if isinstance(valor, list) else []
 
 
-def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=False) -> dict:
-    """Juicio del editor crítico. Siempre devuelve un dict; con "error" si no se pudo juzgar."""
+def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=False, extra_system="") -> dict:
+    """Juicio del editor crítico. Siempre devuelve un dict; con "error" si no se pudo juzgar.
+
+    `extra_system`: criterios que se suman al editor (las notas de cliente, nota_cliente.py)."""
     if not llm.disponible():
         return {"error": "Proveedor de IA no disponible para juzgar."}
     user = f"## Etiquetas posibles\n{_lista_etiquetas()}\n\n"
@@ -129,7 +131,8 @@ def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=F
     # (20/11: cortaba la comparación de Prompt IA y dejaba notas sin juicio).
     for intento in range(2):
         try:
-            data = _extraer_json(llm.completar(_SYSTEM, user, temperature=0.1, max_tokens=2500, tarea="evaluacion"))
+            data = _extraer_json(llm.completar(_SYSTEM + extra_system, user, temperature=0.1, max_tokens=2500,
+                                               tarea="evaluacion"))
             break
         except llm.Cancelada:
             raise

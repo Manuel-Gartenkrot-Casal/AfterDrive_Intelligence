@@ -579,6 +579,15 @@ async function fase2GenerarStream() {
     showToast('Seleccioná al menos una categoría', 'warn');
     return;
   }
+  // Un caso de éxito sale solo de la carpeta y la web de un cliente (sin noticias): hace falta uno, y uno solo.
+  var clienteSolo = null;
+  if (categorias.indexOf('casos-de-exito') >= 0) {
+    if (_f2ClientesActivos.size !== 1) {
+      showToast('Un caso de éxito necesita un cliente: elegí uno solo en Clientes.', 'warn');
+      return;
+    }
+    clienteSolo = Array.from(_f2ClientesActivos)[0];
+  }
   var btn = $('btn-f2-generar');
   var st = $('f2-status');
   var cancelar = $('btn-f2-cancelar');
@@ -593,10 +602,11 @@ async function fase2GenerarStream() {
   var body = {
     categorias: categorias,
     regiones: Array.from(_f2RegionesActivas).length ? Array.from(_f2RegionesActivas) : [],
-    clientes: Array.from(_f2ClientesActivos),
+    clientes: clienteSolo ? [] : Array.from(_f2ClientesActivos),
+    cliente_solo: clienteSolo,
     persona: $('f2-persona').value,
     tema: $('f2-tema').value.trim() || null,
-    rotar_categorias: _f2RotarCategorias,
+    rotar_categorias: clienteSolo ? false : _f2RotarCategorias,
     indicaciones: $('f2-indicaciones').value.trim() || null,
     largo: $('f2-largo').value,
     puntapie_url: (_f2PuntapieActivo && $('f2-puntapie-url').value.trim()) ? $('f2-puntapie-url').value.trim() : null,

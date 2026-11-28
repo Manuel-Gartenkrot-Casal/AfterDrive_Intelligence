@@ -474,6 +474,7 @@ def system_prompt(
     directiva: str = "",
     idioma: str | None = None,
     piezas: dict | None = None,
+    secciones_fijas: bool = True,
 ) -> str:
     """System prompt de redacción para una persona. `idioma` (es, pt, en) fija la voz; si no, sale de la región.
 
@@ -481,7 +482,7 @@ def system_prompt(
     previa de un borrador en el dashboard.
     """
     return "\n\n".join(texto for _, texto in system_prompt_partes(
-        persona, region, compacto, extension, puntapie_url, directiva, idioma, piezas))
+        persona, region, compacto, extension, puntapie_url, directiva, idioma, piezas, secciones_fijas))
 
 
 # Partes del prompt que arma el sistema (no se editan): dependen del idioma y del pedido.
@@ -503,6 +504,7 @@ def system_prompt_partes(
     directiva: str = "",
     idioma: str | None = None,
     piezas: dict | None = None,
+    secciones_fijas: bool = True,
 ) -> list[tuple[str, str]]:
     """El prompt en partes [(clave, texto)], en orden: la clave es la pieza editable de la que sale
     (la primera línea junta el rol de la persona con la identidad) o una de AUTOMATICAS."""
@@ -546,6 +548,11 @@ def system_prompt_partes(
             ("cierre", _cierre(v, puntapie_url)),
             ("salida", texto("salida", piezas)),
         ]
+    if not secciones_fijas:
+        # Casos de éxito (nota_cliente.py): sin Implicancias ni Preguntas frecuentes, como en el blog.
+        partes = [(c, "## Al final de la nota\nDespués de la estructura: la llamada a la acción y la meta "
+                      "description. Sin secciones de implicancias ni de preguntas frecuentes.")
+                  if c == "secciones_fijas" else (c, t) for c, t in partes]
     if directiva:
         partes.append(("directiva", directiva))
     return partes
