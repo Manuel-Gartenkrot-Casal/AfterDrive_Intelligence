@@ -123,7 +123,9 @@ def _build_system_prompt(
         persona,
         region=regiones,
         compacto=ajustes.compacto,
-        extension=redaccion.extension(largo),
+        # En una nota de cliente el largo es un tope: un mínimo empujaba a rellenar.
+        extension=(f"como máximo la de \"{redaccion.extension(largo)}\", sin mínimo" if cliente
+                   else redaccion.extension(largo)),
         puntapie_url=puntapie_url,
         idioma=idioma or redaccion.idioma_principal(),
         piezas=piezas,
@@ -655,6 +657,10 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
 
     cal = _calibracion(persona)
     propios = cal.ejemplos_propios[: max(0, ajustes.max_ejemplos - 1)]
+    if cliente:
+        # Las correcciones, las notas modelo y la memoria salen de notas de noticias: en un
+        # caso de cliente torcían el texto ("qué deja para un distribuidor") y no se usan.
+        cal.reglas, cal.aciertos, propios, cal.umbral = [], [], [], None
     if cal.reglas:
         print(f"  Correcciones del equipo: {len(cal.reglas)}", flush=True)
     if propios:
@@ -662,16 +668,18 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     if cal.umbral is not None:
         print(f"  Umbral del evaluador calibrado con las calificaciones: {cal.umbral}/9", flush=True)
 
-    recientes = _recientes()
+    recientes = [] if cliente else _recientes()
     # Memoria: títulos de las últimas notas, ángulos y palabras clave de las últimas 50,
     # y las aprobadas o publicadas como temas ya tratados.
-    mem = memoria(recientes, _tratadas())
+    mem = memoria(recientes, [] if cliente else _tratadas())
     if mem.angulos or mem.tratados:
         print(f"  Memoria: {len(mem.angulos)} ángulo(s), {len(mem.palabras_clave)} palabra(s) clave y "
               f"{len(mem.tratados)} tema(s) ya tratado(s)", flush=True)
-    print("  Planificando la nota...", flush=True)
+    if not cliente:
+        print("  Planificando la nota...", flush=True)
     estructura = redaccion.persona(persona, piezas=prompts["piezas"])["estructura"]
-    plan_nota = plan.planificar(
+    # El planificador arma notas de noticias (ángulo, implicancias): un caso sigue la persona.
+    plan_nota = None if cliente else plan.planificar(
         noticias, _pedido(categorias, tema, indicaciones), estructura,
         publicadas=mem.titulos, angulos=mem.angulos, palabras_clave=mem.palabras_clave, tratados=mem.tratados,
         reglas=cal.reglas,
@@ -681,6 +689,8 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     if plan_nota:
         print(f"  Plan: {plan_nota['titulo']}", flush=True)
 
+    if cliente:
+        puntapie_url = nota_cliente.url_reunion(categorias, idioma) or puntapie_url
     system = _build_system_prompt(categorias, clientes_docs, puntapie_url, persona, regiones, ajustes, largo,
                                   prohibidos, piezas=prompts["piezas"], idioma=idioma, cliente=cliente)
     user_msg = _build_user_prompt(noticias, ejemplos, categorias, tema, ajustes, cal.reglas, plan_nota,
@@ -769,7 +779,8 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
             pedidos = (nota_cliente.problemas_del_juicio(juicio) if not juicio.get("pasa") else []) + actual.problemas
             print(f"  [WARN] El editor no la aprueba: {'; '.join(pedidos)[:200]}", flush=True)
             print(f"  Corrigiendo la nota (ronda {rondas_juez}/{nota_cliente.MAX_RONDAS})...", flush=True)
-            texto = correccion.corregir(actual.texto, pedidos, contexto_cli, max_tokens=ajustes.max_tokens)
+            texto = correccion.corregir(actual.texto, pedidos, contexto_cli, max_tokens=ajustes.max_tokens,
+                                        reglas=nota_cliente.reglas(cliente, categorias))
             if texto is None:
                 break
             actual = _revisar(texto, con_archivo, extra, voz, ajustes.compacto, palabra_clave, permitidas,
@@ -871,15 +882,20 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     # quedan en `fuentes` (con lo que opinó la IA) para elegir otra al revisarla.
     usadas_ids = {id(n) for n in usadas}
     titulo = calidad.partes(articulo).titulo
-    eleccion = imagen_destacada.elegir(
-        usadas + [n for n in noticias if id(n) not in usadas_ids], titulo, (plan_nota or {}).get("angulo", ""),
-        # Si las fotos de estas noticias no alcanzan, más noticias del mismo tema.
-        # (En una nota de cliente no: serían fotos de noticias ajenas.)
-        extra=None if cliente else lambda: contexto_noticias.seleccionar(_consulta(categorias, tema, regiones),
-                                                                         limite=15),
-        excluir=_fotos_de_otras_notas(),
-        # Y si tampoco, bancos de imágenes: la nota no sale con menos fotos mientras haya de dónde sacar.
-        respaldo=imagenes_respaldo.buscador(titulo, (plan_nota or {}).get("angulo", "")))
+    if cliente:
+        # Una nota de cliente lleva solo fotos del cliente (las que mandó y las de su web): sin noticias
+        # ajenas, sin bancos de imágenes y sin una descartada de último recurso. Sin foto apta, sale sin foto.
+        # Repetir una foto suya en otra nota del mismo cliente es mejor que no tener ninguna.
+        eleccion = imagen_destacada.elegir(nota_cliente.para_fotos(noticias), titulo,
+                                           criterios_extra=nota_cliente.CRITERIOS_FOTOS, ultimo_recurso=False)
+    else:
+        eleccion = imagen_destacada.elegir(
+            usadas + [n for n in noticias if id(n) not in usadas_ids], titulo, (plan_nota or {}).get("angulo", ""),
+            # Si las fotos de estas noticias no alcanzan, más noticias del mismo tema.
+            extra=lambda: contexto_noticias.seleccionar(_consulta(categorias, tema, regiones), limite=15),
+            excluir=_fotos_de_otras_notas(),
+            # Y si tampoco, bancos de imágenes: la nota no sale con menos fotos mientras haya de dónde sacar.
+            respaldo=imagenes_respaldo.buscador(titulo, (plan_nota or {}).get("angulo", "")))
     if eleccion.imagen:
         doc["imagen"] = {**eleccion.imagen, "alt": titulo or eleccion.imagen["alt"]}
         print(f"  Imagen destacada: la de '{eleccion.imagen['origen']['titulo'][:60]}'", flush=True)

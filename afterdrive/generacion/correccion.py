@@ -44,11 +44,14 @@ def necesita_reescritura(codigos: list[str]) -> bool:
     return any(c in REESCRIBIR for c in codigos)
 
 
-def corregir(nota: str, problemas: list[str], contexto: str = "", max_tokens: int = 8000) -> str | None:
+def corregir(nota: str, problemas: list[str], contexto: str = "", max_tokens: int = 8000,
+             reglas: list[str] | tuple = ()) -> str | None:
     """La nota corregida, o None si el modelo falló o no devolvió una nota publicable."""
     partes = ["## Problemas a corregir\n" + "\n".join(f"- {p}" for p in problemas)]
     if contexto:
         partes.append("## Noticias de contexto (la única fuente de datos)\n" + contexto)
+    if reglas:
+        partes.append("## Reglas de esta nota (la corrección no puede romperlas)\n" + "\n".join(reglas))
     partes.append("## Nota\n" + nota)
     try:
         crudo = llm.completar(_SYSTEM, "\n\n".join(partes), temperature=0.2, max_tokens=max_tokens, stream=True,

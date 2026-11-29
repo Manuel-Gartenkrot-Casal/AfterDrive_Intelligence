@@ -119,6 +119,7 @@ async function cargarCarpeta(mantenerAviso) {
 }
 
 function _pintarCarpeta(d) {
+  _titulosAutorizados = d.datos.filter(function(x) { return x.autorizado !== false; }).map(function(x) { return x.titulo; });
   $('carpeta-n-datos').textContent = d.datos.length;
   $('carpeta-n-eventos').textContent = d.eventos.length;
 
@@ -166,7 +167,7 @@ function _hojaRespuesta(filas) {
 
 function _filaCarpeta(x, titulo, texto, meta, elegible) {
   return '<div class="carpeta-fila">'
-    + (elegible ? '<input type="checkbox" class="carpeta-elegir" value="' + escHtml(x.id) + '" aria-label="Usar en la nota: ' + escHtml(titulo) + '">' : '<span></span>')
+    + (elegible ? '<input type="checkbox" class="carpeta-elegir" value="' + escHtml(x.id) + '" data-titulo="' + escHtml(x.titulo || '') + '" aria-label="Usar en la nota: ' + escHtml(titulo) + '">' : '<span></span>')
     + '<div><h5 translate="no">' + escHtml(titulo) + '</h5>'
     + (texto ? '<p class="carpeta-texto" translate="no">' + escHtml(texto) + '</p>' : '')
     + (meta ? '<div class="carpeta-meta">' + meta + '</div>' : '') + '</div>'
@@ -174,8 +175,33 @@ function _filaCarpeta(x, titulo, texto, meta, elegible) {
     + '</div>';
 }
 
+// Lo que un caso de éxito publicado trae y solo el formulario asegura que esté.
+var _PIEZAS_CASO = [
+  [/^Formulario: Entrevistado/, 'Falta: quién habla (nombre y cargo).'],
+  [/\(cita\)/, 'Falta: citas textuales.'],
+  [/^Formulario: Soluciones/, 'Falta: qué hizo con Alephee.'],
+  [/^Formulario: Antes y ahora/, 'Falta: números de antes y después.'],
+  [/fotos?\b/i, 'Falta: fotos del cliente (links a las fotos; si no, se usan las de su web).']
+];
+var _titulosAutorizados = [];
+
+function avisarFaltantes() {
+  // Lo tildado es lo que va a la nota; sin nada tildado, todo lo que se puede usar.
+  var tildados = Array.prototype.map.call(document.querySelectorAll('.carpeta-elegir:checked'), function(c) {
+    return c.dataset.titulo;
+  });
+  var titulos = tildados.length ? tildados : _titulosAutorizados;
+  var faltan = $('carpeta-g-categoria').value !== 'casos-de-exito' ? [] : _PIEZAS_CASO.filter(function(p) {
+    return !titulos.some(function(t) { return p[0].test(t); });
+  });
+  $('carpeta-faltan').innerHTML = faltan.map(function(p) { return '<li>' + p[1] + '</li>'; }).join('');
+}
+
+$('carpeta-g-categoria').addEventListener('change', avisarFaltantes);
+
 function contarElegidas() {
   $('carpeta-elegidas').textContent = document.querySelectorAll('.carpeta-elegir:checked').length;
+  avisarFaltantes();
 }
 
 $('carpeta-hoja').addEventListener('change', function(ev) {

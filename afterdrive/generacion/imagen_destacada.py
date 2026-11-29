@@ -189,13 +189,16 @@ def _sumar(eleccion: Eleccion, otra: Eleccion, cantidad: int) -> Eleccion:
 
 
 def elegir(noticias: list, titulo: str, angulo: str = "", cantidad: int = CANTIDAD, extra=None,
-           excluir: set[str] = frozenset(), respaldo=None) -> Eleccion:
+           excluir: set[str] = frozenset(), respaldo=None, criterios_extra: str = "",
+           ultimo_recurso: bool = True) -> Eleccion:
     """Elige `cantidad` fotos (menos solo si se agotaron todas las fuentes). Nunca lanza, salvo una
     cancelación desde el dashboard.
 
     extra: función sin argumentos que devuelve más noticias del mismo tema.
     excluir: fotos que ya están en otras notas (ver fotos_usadas): no se repiten.
     respaldo: función ronda -> fotos de bancos de imágenes (imagenes_respaldo.buscador).
+    criterios_extra: reglas que se suman a las de la pieza "imagenes" (nota de cliente: solo fotos suyas).
+    ultimo_recurso: False = si la IA descarta todas, la nota sale sin fotos en vez de llevar una descartada.
     """
     from afterdrive.generacion import contexto_noticias
     from afterdrive.ia import llm
@@ -204,7 +207,7 @@ def elegir(noticias: list, titulo: str, angulo: str = "", cantidad: int = CANTID
     todas = _unicas(contexto_noticias.todas_las_fotos(con_foto))
     candidatas = [n for n in todas if n.imagen["url"] not in excluir][:MAX_FOTOS]
     if candidatas:
-        eleccion = _ronda(candidatas, titulo, angulo, cantidad)
+        eleccion = _ronda(candidatas, titulo, angulo, cantidad, criterios_extra=criterios_extra)
     elif todas:
         eleccion = Eleccion([], "ninguna", motivo="Las fotos de sus noticias ya están en otras notas.")
     else:
@@ -248,7 +251,7 @@ def elegir(noticias: list, titulo: str, angulo: str = "", cantidad: int = CANTID
         revisadas += nuevas
         que = "la portada" if solo_portada else f"{faltan} imagen(es) apta(s)"
         print(f"  Falta {que}: se busca entre {len(nuevas)} foto(s) de {nombre}.", flush=True)
-        otra = _ronda(nuevas, titulo, angulo, faltan, portada=solo_portada)
+        otra = _ronda(nuevas, titulo, angulo, faltan, portada=solo_portada, criterios_extra=criterios_extra)
         if otra.metodo == "sin-evaluar":   # la IA dejó de responder: no se sigue buscando
             if not eleccion.imagenes:      # sin fotos aprobadas, van estas antes que ninguna
                 eleccion = otra
@@ -258,7 +261,7 @@ def elegir(noticias: list, titulo: str, angulo: str = "", cantidad: int = CANTID
                 eleccion.motivo = f"{eleccion.motivo} {otra.motivo}".strip()
             break
         eleccion = _sumar(eleccion, otra, cantidad)
-    if not eleccion.imagenes:
+    if not eleccion.imagenes and ultimo_recurso:
         eleccion = _cualquiera_bajable(eleccion, revisadas, cantidad)
     eleccion.forzar_portada()
     faltan = _faltan(eleccion, cantidad)
@@ -297,7 +300,8 @@ def _descargar(n, refrescos: list[int]) -> tuple[bytes, str]:
     from afterdrive.generacion import contexto_noticias
 
     try:
-        return imagen_web.descargar(n.imagen["url"], max_bytes=MAX_BYTES_IA)
+        # Hasta lo que acepta HubSpot; a la IA le llega achicada si pasa su tope.
+        return _para_la_ia(*imagen_web.descargar(n.imagen["url"]))
     except imagen_web.ErrorDescarga as e:
         if refrescos[0] <= 0 or "respondió 4" not in str(e) or not getattr(n, "refrescable", True):
             raise
@@ -305,7 +309,27 @@ def _descargar(n, refrescos: list[int]) -> tuple[bytes, str]:
         if contexto_noticias.refrescar_imagen(n) is None:
             raise
         print(f"  La foto de '{n.titulo[:50]}' cambió en su página: se usa la actual.", flush=True)
-        return imagen_web.descargar(n.imagen["url"], max_bytes=MAX_BYTES_IA)
+        return _para_la_ia(*imagen_web.descargar(n.imagen["url"]))
+
+
+def _para_la_ia(contenido: bytes, mime: str) -> tuple[bytes, str]:
+    """La foto tal cual si entra en MAX_BYTES_IA; si no, una copia en JPEG de 2000 px como máximo
+    (una foto de celular pesa 5-8 MB: antes se descartaba como rota). La nota usa la original."""
+    from afterdrive import imagen_web
+
+    if len(contenido) <= MAX_BYTES_IA:
+        return contenido, mime
+    try:
+        import io
+
+        from PIL import Image
+        foto = Image.open(io.BytesIO(contenido))
+        foto.thumbnail((2000, 2000))
+        salida = io.BytesIO()
+        foto.convert("RGB").save(salida, "JPEG", quality=85)
+    except Exception as e:
+        raise imagen_web.ErrorDescarga(f"la imagen pesa más de {MAX_BYTES_IA / 1024 / 1024:g} MB y no se pudo achicar ({e})") from e
+    return salida.getvalue(), "image/jpeg"
 
 
 def _no_bajada(n, error) -> dict:
@@ -329,7 +353,7 @@ def _bajables(candidatas: list, refrescos: list[int], veredictos: dict) -> list:
 
 
 def _ronda(candidatas: list, titulo: str, angulo: str, cantidad: int, ver: bool | None = None,
-           portada: bool = False) -> Eleccion:
+           portada: bool = False, criterios_extra: str = "") -> Eleccion:
     """Una pasada de la IA sobre las candidatas. ver=False la obliga a juzgar sin mirar las fotos.
     portada=True: solo falta una foto que cumpla las reglas vigentes de portada.
 
@@ -352,9 +376,9 @@ def _ronda(candidatas: list, titulo: str, angulo: str, cantidad: int, ver: bool 
                 veredictos[n.imagen["url"]] = _no_bajada(n, e)
         if not enviadas:
             return Eleccion([], "ia", veredictos, motivo="No se pudo descargar ninguna de estas fotos.")
-        return _ronda_con(enviadas, imagenes, titulo, angulo, cantidad, veredictos, portada)
+        return _ronda_con(enviadas, imagenes, titulo, angulo, cantidad, veredictos, portada, criterios_extra)
     # Sin verlas: la IA juzga por el texto y después se comprueba que las elegidas se puedan bajar.
-    eleccion = _ronda_con(candidatas, None, titulo, angulo, cantidad, veredictos, portada)
+    eleccion = _ronda_con(candidatas, None, titulo, angulo, cantidad, veredictos, portada, criterios_extra)
     por_url = {n.imagen["url"]: n for n in candidatas}
     elegidas = [por_url[im["url"]] for im in eleccion.imagenes if im["url"] in por_url]
     buenas = _bajables(elegidas, refrescos, eleccion.veredictos)
@@ -366,7 +390,7 @@ def _ronda(candidatas: list, titulo: str, angulo: str, cantidad: int, ver: bool 
 
 
 def _ronda_con(enviadas: list, imagenes, titulo: str, angulo: str, cantidad: int, veredictos: dict,
-               portada: bool = False) -> Eleccion:
+               portada: bool = False, criterios_extra: str = "") -> Eleccion:
     from afterdrive.generacion import contexto_noticias
     from afterdrive.ia import llm, redaccion
 
@@ -384,7 +408,7 @@ def _ronda_con(enviadas: list, imagenes, titulo: str, angulo: str, cantidad: int
             pedido += ("\n\nLa nota ya tiene sus fotos del texto: solo falta la PORTADA. Elegí primero una foto "
                        "apta que cumpla las reglas editoriales vigentes de portada.")
         system = (_SYSTEM_VISION if con_vista else _SYSTEM_TEXTO).format(
-            cantidad=cantidad, criterios=redaccion.texto("imagenes"))
+            cantidad=cantidad, criterios=redaccion.texto("imagenes") + criterios_extra)
         try:
             # ~150 tokens por foto (el motivo de cada una): con 10 fotos, 1500 fijos se cortaban.
             crudo = llm.completar(system, pedido,

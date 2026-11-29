@@ -3858,7 +3858,9 @@ html[data-modo="cliente"] .terminal { display: none !important; }
 .carpeta-opciones { flex: 1 1 360px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px; }
 .carpeta-opciones label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.75rem; color: var(--text-lo); }
 .carpeta-opciones .select-field { width: 100%; min-width: 0; }
-.carpeta-generar .feedback { flex: 1 1 100%; }
+.carpeta-faltan { order: 1; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 0.75rem; color: var(--warn); }
+.carpeta-faltan:empty { display: none; }
+.carpeta-generar .feedback { flex: 1 1 100%; order: 2; }
 .carpeta-generar .feedback:empty { display: none; }
 
 @media (max-width: 900px) {

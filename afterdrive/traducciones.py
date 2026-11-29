@@ -117,7 +117,8 @@ def traducir(contenido: str, origen: str, destino: str) -> str:
     texto, quitados = verificacion.sanear_enlaces(texto, [], tuple(_urls(contenido)))
     if quitados:
         print(f"  [AVISO] Se quitaron {len(quitados)} enlace(s) que la traducción agregó.", flush=True)
-    return texto
+    # El formulario de reunión de Alephee recibe el idioma en la dirección.
+    return texto.replace(f"form-hubspot?lang={origen}", f"form-hubspot?lang={destino}")
 
 
 def entrada(texto: str, original: str, editada: bool = False) -> dict:

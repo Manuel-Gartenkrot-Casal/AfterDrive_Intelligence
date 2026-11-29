@@ -105,12 +105,12 @@ def test_todas_las_personas_son_comerciales_con_su_tono():
         p = redaccion.persona(slug, piezas=nota_cliente.piezas(slug, ["casos-de-exito"]))
         assert p["rol"] == redaccion.PERSONAS["comercial"]["rol"]
         assert nota_cliente.TONOS[slug] in p["estilo"]
-        assert "un párrafo corto por cada dato relevante" in p["estructura"][-1]
+        assert "no repita cifras" in p["estructura"][-1]
 
 
 def test_otra_categoria_no_usa_la_estructura_de_caso():
     p = redaccion.persona("comercial", piezas=nota_cliente.piezas("comercial", ["eventos"]))
-    assert not any("cada dato relevante" in e for e in p["estructura"])
+    assert not any("cliente de Alephee" in e for e in p["estructura"])
 
 
 def test_api_caso_de_exito_sin_cliente_da_400(monkeypatch):
@@ -184,6 +184,7 @@ def test_lee_las_secciones_principales_del_mismo_sitio(monkeypatch):
     monkeypatch.setattr(scraper, "descargar", lambda u: pedidas.append(u) or paginas.get(u))
     monkeypatch.setattr(nota_cliente, "_bajar_subpagina", lambda u, sitio: pedidas.append(u) or paginas.get(u))
     monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: [])
+    monkeypatch.setattr(nota_cliente, "fotos_renderizadas", lambda u: [])
     web = nota_cliente.leer_web("https://www.acme.com/")
     assert pedidas == list(paginas)
     assert all(t in web.cuerpo for t in ("Portada", "80 años", "29.000 artículos", "Catálogo online"))
@@ -198,6 +199,7 @@ def test_portada_larga_y_pagina_caida_no_pierden_el_resto(monkeypatch):
     monkeypatch.setattr(nota_cliente, "_bajar_subpagina",
                         lambda u, s: "<p>Somos ACME</p>" if u.endswith("nosotros") else None)
     monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: [])
+    monkeypatch.setattr(nota_cliente, "fotos_renderizadas", lambda u: [])
     web = nota_cliente.leer_web("https://acme.com/")
     assert "Somos ACME" in web.cuerpo and len(web.cuerpo) <= nota_cliente.WEB_MAX + 10
 
@@ -231,3 +233,132 @@ def test_modo_compacto_y_verificacion_de_cifras(monkeypatch):
     monkeypatch.setattr(llm, "completar", lambda s, u, **k: visto.append(u) or '{"datos": []}')
     verificacion._preguntar_al_modelo(["45"], larga, "")
     assert "45 depósitos" in visto[0]
+
+
+def test_el_caso_no_hereda_lo_de_las_notas_de_noticias(cliente, monkeypatch):
+    llamadas, col, _ = cliente
+    jueces = _juicios(monkeypatch, PASA)
+    cal = g._calibracion("comercial")
+    cal.reglas, cal.aciertos = ["Dejá algo accionable para un distribuidor."], ["Buen ángulo de mercado."]
+    monkeypatch.setattr(g, "_calibracion", lambda persona: cal)
+    assert g.generar_nota(["casos-de-exito"], cliente_solo="autonautica")["success"]
+    todo = llamadas["system"] + llamadas["user"]
+    assert "accionable para un distribuidor" not in todo and "Buen ángulo de mercado" not in todo
+    assert "dos primeros párrafos que Autonáutica es cliente de Alephee" in llamadas["system"]
+    assert "https://alephee.com/form-hubspot?lang=" in llamadas["system"]
+    assert jueces
+
+
+def test_el_caso_no_se_planifica_como_noticia(cliente, monkeypatch):
+    llamadas, col, _ = cliente
+    _juicios(monkeypatch, PASA)
+    monkeypatch.setattr(g.plan, "planificar", lambda *a, **k: pytest.fail("un caso no usa el plan de noticias"))
+    assert g.generar_nota(["casos-de-exito"], cliente_solo="autonautica")["success"]
+    assert "como máximo la de" in llamadas["system"] and "Plan de la nota" not in llamadas["user"]
+
+
+def test_el_formulario_de_reunion_cambia_de_idioma_al_traducir(monkeypatch):
+    from afterdrive import traducciones
+    from afterdrive.ia import llm
+    nota = "# Título\n\n[Agendá](https://alephee.com/form-hubspot?lang=pt)"
+    monkeypatch.setattr(llm, "completar", lambda *a, **k: nota)
+    assert "form-hubspot?lang=en" in traducciones.traducir(nota, "pt", "en")
+
+
+def test_fotos_de_la_web_renderizada_grandes_y_a_mayor_tamano():
+    halladas = [
+        {"url": "https://www.acme.com/images/col/47?dpr=2&fit=crop&h=711&w=400", "alt": " Salón ", "w": 400, "h": 710},
+        {"url": "https://www.acme.com/images/col/47?w=700", "w": 700, "h": 500},        # la misma, otro tamaño
+        {"url": "https://www.acme.com/images/logo_image?v=1", "w": 2190, "h": 404},     # logo
+        {"url": "https://www.acme.com/images/thumb/1?w=60", "w": 60, "h": 60},          # miniatura
+        {"url": "https://www.acme.com/images/franja/105", "w": 1400, "h": 205},         # franja
+        {"url": "http://www.acme.com/insegura.jpg", "w": 900, "h": 600},                # sin https
+        {"url": "https://cdn.acme.com/deposito.jpg", "w": 1200, "h": 800},
+    ]
+    fotos = nota_cliente._filtrar_fotos(halladas, 10)
+    assert [f["url"] for f in fotos] == [
+        "https://www.acme.com/images/col/47?dpr=1&fit=crop&h=2133&w=1200",   # dpr=2 → 1 (no pasa el tope)
+        "https://cdn.acme.com/deposito.jpg"]
+    assert fotos[0]["alt"] == "Salón"
+
+
+def test_leer_web_usa_el_navegador_solo_si_faltan_fotos(monkeypatch):
+    from afterdrive.ingesta import imagen_articulo, scraper
+    monkeypatch.setattr(scraper, "url_publica", lambda u: True)
+    monkeypatch.setattr(scraper, "descargar", lambda u: "<title>Acme</title><p>Hola</p>")
+    abiertas = []
+    monkeypatch.setattr(nota_cliente, "fotos_renderizadas",
+                        lambda u: abiertas.append(u) or [{"url": "https://acme.com/a.jpg", "alt": ""}])
+    monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: [])
+    web = nota_cliente.leer_web("https://acme.com/")
+    assert abiertas == ["https://acme.com/"] and web.imagen["url"] == "https://acme.com/a.jpg"
+    tres = [{"url": f"https://acme.com/{i}.jpg", "alt": ""} for i in range(3)]
+    monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: tres)
+    assert nota_cliente.leer_web("https://acme.com/").imagenes == tres and len(abiertas) == 1
+
+
+def test_los_links_a_fotos_de_la_carpeta_son_fotos_del_cliente():
+    texto = ("Link a fotos\nhttps://acme.com/fotos/deposito.JPG y "
+             "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing, "
+             "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx (carpeta) https://acme.com/nosotros")
+    assert [f["url"] for f in nota_cliente.fotos_de_texto(texto)] == [
+        "https://acme.com/fotos/deposito.JPG",
+        "https://drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOpQrStUvWx&sz=w1600"]
+    n = nota_cliente._de_entrada({"tipo": "dato", "titulo": "Formulario: Fotos y logo", "contenido": texto})
+    web = Noticia(id=None, titulo="Web", cuerpo="", url=WEB, fuente="Web del cliente",
+                  imagen={"url": "https://w/1.jpg", "alt": ""}, imagenes=[{"url": "https://w/1.jpg", "alt": ""}])
+    assert nota_cliente.para_fotos([web, n])[0] is n
+
+
+def test_nota_de_cliente_solo_con_fotos_del_cliente(cliente, monkeypatch):
+    llamadas, col, _ = cliente
+    _juicios(monkeypatch, PASA)
+    from afterdrive.generacion import imagen_destacada
+    pedidos = []
+    monkeypatch.setattr(imagen_destacada, "elegir", lambda ns, titulo, **k: pedidos.append(k) or
+                        imagen_destacada.Eleccion([], "ia", {}, motivo="La IA descartó todas las fotos."))
+    monkeypatch.setattr(g.imagenes_respaldo, "buscador", lambda *a, **k: pytest.fail("sin bancos de imágenes"))
+    assert g.generar_nota(["casos-de-exito"], cliente_solo="autonautica")["success"]
+    assert pedidos == [{"criterios_extra": nota_cliente.CRITERIOS_FOTOS, "ultimo_recurso": False}]
+    assert "imagen" not in col.docs[0]
+
+
+def test_sin_ultimo_recurso_la_nota_queda_sin_foto(monkeypatch):
+    from afterdrive.generacion import imagen_destacada
+    n = Noticia(id=None, titulo="Web", cuerpo="", url=WEB, fuente="Web del cliente", imagen_buscada=True,
+                imagen={"url": "https://w/1.jpg", "alt": ""}, imagenes=[{"url": "https://w/1.jpg", "alt": ""}])
+    criterios = []
+
+    def ronda(cands, titulo, angulo, cantidad, portada=False, criterios_extra=""):
+        criterios.append(criterios_extra)
+        return imagen_destacada.Eleccion([], "ia", {"https://w/1.jpg": {"apta": False, "motivo": "Es un banner."}})
+    monkeypatch.setattr(imagen_destacada, "_ronda", ronda)
+    monkeypatch.setattr(imagen_destacada, "_cualquiera_bajable", lambda *a: pytest.fail("sin último recurso"))
+    e = imagen_destacada.elegir([n], "Caso", criterios_extra="SOLO DEL CLIENTE", ultimo_recurso=False)
+    assert e.imagenes == [] and criterios and set(criterios) == {"SOLO DEL CLIENTE"}
+
+
+def test_fotos_distintas_en_la_misma_ruta_y_urls_firmadas():
+    halladas = [{"url": f"https://acme.com/_next/image?url=%2Ff{i}.jpg&w=640", "w": 640, "h": 480} for i in range(3)]
+    halladas.append({"url": "https://img.acme.com/x.jpg?w=400&s=abc123", "w": 400, "h": 300})
+    fotos = nota_cliente._filtrar_fotos(halladas, 10)
+    assert len(fotos) == 4 and fotos[-1]["url"] == "https://img.acme.com/x.jpg?w=400&s=abc123"
+
+
+def test_link_a_foto_al_final_de_una_frase():
+    fotos = nota_cliente.fotos_de_texto("Están en https://acme.com/a.jpg, y https://acme.com/b.png.")
+    assert [f["url"] for f in fotos] == ["https://acme.com/a.jpg", "https://acme.com/b.png"]
+
+
+def test_foto_pesada_llega_achicada_a_la_ia():
+    import io
+
+    from PIL import Image
+
+    from afterdrive.generacion import imagen_destacada
+    crudo = io.BytesIO()
+    Image.effect_noise((3000, 3000), 100).convert("RGB").save(crudo, "PNG")
+    assert len(crudo.getvalue()) > imagen_destacada.MAX_BYTES_IA
+    achicada, mime = imagen_destacada._para_la_ia(crudo.getvalue(), "image/png")
+    assert mime == "image/jpeg" and len(achicada) <= imagen_destacada.MAX_BYTES_IA
+    assert Image.open(io.BytesIO(achicada)).size == (2000, 2000)

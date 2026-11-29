@@ -12,3 +12,4 @@ psutil
 tzdata
 markdown
 numpy
+pillow
