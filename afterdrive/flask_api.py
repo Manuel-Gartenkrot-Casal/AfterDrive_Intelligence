@@ -1539,6 +1539,35 @@ def carpeta_cliente(slug: str):
                     "eventos": [e for e in entradas if e["tipo"] == carpetas.EVENTO]})
 
 
+@app.route("/api/carpetas/<slug>/formulario", methods=["GET"])
+def carpeta_formulario(slug: str):
+    """El link del Google Forms con el código de este cliente."""
+    from afterdrive import formulario
+    if not _cliente_existe(slug):
+        return jsonify({"success": False, "error": "Cliente no encontrado."}), 404
+    link = formulario.link(slug)
+    if not link:
+        return jsonify({"success": False, "error": "Formulario sin configurar (FORM_TOKEN y FORM_LINK)."}), 503
+    return jsonify({"success": True, "link": link})
+
+
+@app.route("/api/formulario", methods=["POST"])
+def formulario_recibir():
+    """Una respuesta del Google Forms: se guarda en la carpeta del cliente de su código."""
+    from afterdrive import formulario
+    from afterdrive.db import col_carpetas
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    slug = formulario.slug_de(body.get("codigo"))
+    if not slug or not _cliente_existe(slug):
+        return jsonify({"success": False, "error": "Código de cliente inválido."}), 400
+    docs, error = formulario.entradas(slug, body)
+    if error:
+        return jsonify({"success": False, "error": error}), 400
+    formulario.guardar(col_carpetas, docs)
+    return jsonify({"success": True, "guardadas": len(docs)})
+
+
 @app.route("/api/carpetas/<slug>/<any(datos, eventos):tipo>", methods=["POST"])
 def carpeta_subir(slug: str, tipo: str):
     """Sube un dato ({titulo, contenido}) o un evento ({nombre, fecha, lugar, descripcion})."""

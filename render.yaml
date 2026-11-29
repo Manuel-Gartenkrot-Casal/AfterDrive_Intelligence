@@ -88,6 +88,11 @@ services:
       # Autoriza a los cron de abajo (y a cualquier monitor externo) a disparar corridas.
       - key: CRON_TOKEN
         generateValue: true
+      # Google Forms de clientes (scripts/formulario_clientes.gs), opcional.
+      - key: FORM_TOKEN
+        sync: false
+      - key: FORM_LINK
+        sync: false
 
 # ────────────────────────────────────────────────────────────────────────────────
 # CRON JOBS (SOLO PLAN PAGO — Render no permite cron en free tier)

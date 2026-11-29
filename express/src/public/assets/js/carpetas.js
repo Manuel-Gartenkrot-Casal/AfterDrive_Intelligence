@@ -135,6 +135,17 @@ async function guardarWebCarpeta(ev) {
   }
 }
 
+// El Google Forms del cliente: sus respuestas llegan solas a esta carpeta.
+async function copiarLinkFormulario() {
+  try {
+    var d = await pedir('/api/carpetas/' + encodeURIComponent(_slugCarpeta()) + '/formulario');
+    await navigator.clipboard.writeText(d.link);
+    showToast('Link copiado. Mandáselo solo a este cliente.', 'success');
+  } catch (e) {
+    showToast('No se pudo copiar el link: ' + e.message, 'error');
+  }
+}
+
 // Tono y largo: las mismas opciones que Crear nota. Categorías: las del blog.
 var _opcionesListas = false;
 async function _opcionesGenerar() {

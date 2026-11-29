@@ -36,6 +36,7 @@ _ahora = time.monotonic
 
 _ABIERTAS = ("/", "/ayuda", "/health", "/api/login")   # "/" y "/ayuda" deciden ellas qué mostrar sin sesión
 _CRON = {("POST", "/api/run-automation"), ("POST", "/api/run-generacion")}
+_FORMULARIO = ("POST", "/api/formulario")   # lo llama el Google Forms de clientes, con FORM_TOKEN
 
 
 def _credencial(nombre: str) -> str:
@@ -60,8 +61,10 @@ def hay_sesion() -> bool:
 
 
 def _bearer_valido() -> bool:
-    token = os.getenv("CRON_TOKEN", "")
-    if not token or (request.method, request.path) not in _CRON:
+    pedido = (request.method, request.path)
+    variable = "FORM_TOKEN" if pedido == _FORMULARIO else "CRON_TOKEN" if pedido in _CRON else ""
+    token = os.getenv(variable, "") if variable else ""
+    if not token:
         return False
     enviado = request.headers.get("Authorization", "")
     return hmac.compare_digest(enviado.encode(), f"Bearer {token}".encode())

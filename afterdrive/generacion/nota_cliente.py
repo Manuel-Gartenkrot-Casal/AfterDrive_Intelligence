@@ -103,7 +103,8 @@ def leer_web(url: str) -> Noticia | None:
 
 def material(cliente: dict, entradas_ids: list[str] | None = None, col=None) -> list[Noticia]:
     """Las entradas elegidas de la carpeta (todas si no se eligió ninguna) y la web del cliente, primero la web."""
-    entradas = carpetas.listar(cliente["slug"], col=col)
+    # Lo que llegó por el formulario sin autorización de publicar (formulario.py) no entra nunca.
+    entradas = [e for e in carpetas.listar(cliente["slug"], col=col) if e.get("autorizado") is not False]
     if entradas_ids:
         pedidas = set(entradas_ids)
         entradas = [e for e in entradas if e["id"] in pedidas]
