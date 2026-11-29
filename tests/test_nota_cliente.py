@@ -277,7 +277,7 @@ def test_fotos_de_la_web_renderizada_grandes_y_a_mayor_tamano():
     ]
     fotos = nota_cliente._filtrar_fotos(halladas, 10)
     assert [f["url"] for f in fotos] == [
-        "https://www.acme.com/images/col/47?dpr=1&fit=crop&h=2133&w=1200",   # dpr=2 → 1 (no pasa el tope)
+        "https://www.acme.com/images/col/47?dpr=1&fit=crop&h=675&w=1200",   # recortada apaisada, dpr 2 → 1
         "https://cdn.acme.com/deposito.jpg"]
     assert fotos[0]["alt"] == "Salón"
 
@@ -362,3 +362,15 @@ def test_foto_pesada_llega_achicada_a_la_ia():
     achicada, mime = imagen_destacada._para_la_ia(crudo.getvalue(), "image/png")
     assert mime == "image/jpeg" and len(achicada) <= imagen_destacada.MAX_BYTES_IA
     assert Image.open(io.BytesIO(achicada)).size == (2000, 2000)
+
+
+def test_las_fotos_verticales_se_recortan_apaisadas_o_se_descartan():
+    halladas = [
+        {"url": "https://acme.com/recorta.jpg?fit=crop&w=400&h=710", "w": 400, "h": 710},
+        {"url": "https://acme.com/vertical.jpg?w=400", "w": 400, "h": 710},
+        {"url": "https://acme.com/vertical-firmada.jpg?w=400&s=x", "w": 400, "h": 710},
+        {"url": "https://acme.com/apaisada.jpg?w=600&h=400", "w": 600, "h": 400},
+    ]
+    assert [f["url"] for f in nota_cliente._filtrar_fotos(halladas, 10)] == [
+        "https://acme.com/recorta.jpg?fit=crop&w=1200&h=675",
+        "https://acme.com/apaisada.jpg?w=1200&h=800"]

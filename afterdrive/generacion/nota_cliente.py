@@ -184,40 +184,52 @@ def _clave_foto(url: str) -> str:
     return f"{p.netloc.lower()}{p.path.lower()}?{resto}"
 
 
-def _agrandar(url: str) -> str:
-    """La misma foto a FOTOS_ANCHO_PEDIDO si la dirección trae el ancho (?w=, ?width=), con el alto en proporción."""
+def _horizontal(url: str, ancho: int, alto: int) -> str | None:
+    """La foto lista para el blog, que va apaisado: a FOTOS_ANCHO_PEDIDO de ancho si la dirección lo trae
+    (?w=, ?width=) y, si el servidor recorta a pedido (fit=crop con ancho y alto), recortada en 16:9.
+    None si queda vertical (ancho y alto son los que tenía en la página)."""
     from urllib.parse import parse_qsl, urlencode
 
     p = urlparse(url)
     q = dict(parse_qsl(p.query))
     if {k.lower() for k in q} & _FIRMAS:
+        return url if ancho >= alto else None
+    w = next((k for k in ("w", "width") if q.get(k, "").isdigit()), None)
+    h = next((k for k in ("h", "height") if q.get(k, "").isdigit()), None)
+    if w and h and q.get("fit", "").lower() == "crop":
+        # El servidor recorta: el mismo encuadre, apaisado (una columna alta en la web sale vertical si no).
+        q[w], q[h] = str(FOTOS_ANCHO_PEDIDO), str(FOTOS_ANCHO_PEDIDO * 9 // 16)
+    elif ancho < alto:
+        return None
+    elif w and int(q[w]) < FOTOS_ANCHO_PEDIDO:
+        factor = FOTOS_ANCHO_PEDIDO / int(q[w])
+        q[w] = str(FOTOS_ANCHO_PEDIDO)
+        if h:
+            q[h] = str(round(int(q[h]) * factor))
+    else:
         return url
-    clave = next((k for k in ("w", "width") if q.get(k, "").isdigit()), None)
-    if not clave or int(q[clave]) >= FOTOS_ANCHO_PEDIDO:
-        return url
-    factor = FOTOS_ANCHO_PEDIDO / int(q[clave])
-    q[clave] = str(FOTOS_ANCHO_PEDIDO)
-    for alto in ("h", "height"):
-        if q.get(alto, "").isdigit():
-            q[alto] = str(round(int(q[alto]) * factor))
     if "dpr" in q:
         q["dpr"] = "1"   # con dpr=2 la foto sale al doble y pasa el tope de la IA que mira las fotos
     return p._replace(query=urlencode(q)).geturl()
 
 
 def _filtrar_fotos(halladas: list[dict], limite: int) -> list[dict]:
-    """Las fotos grandes, válidas (https, no logos ni íconos) y sin repetir la misma con otro tamaño."""
+    """Las fotos grandes, apaisadas (o que el servidor recorta así), válidas (https, no logos ni íconos)
+    y sin repetir la misma con otro tamaño."""
     from afterdrive.ingesta import imagen_articulo
 
     vistas, salida = set(), []
     for f in halladas:
-        url = str(f.get("url") or "")
+        url, ancho, alto = str(f.get("url") or ""), f.get("w") or 0, f.get("h") or 0
         clave = _clave_foto(url)
         if (not imagen_articulo.valida(url) or clave in vistas
-                or (f.get("w") or 0) < FOTOS_ANCHO_MIN or (f.get("h") or 0) < FOTOS_ALTO_MIN):
+                or ancho < FOTOS_ANCHO_MIN or alto < FOTOS_ALTO_MIN):
+            continue
+        lista = _horizontal(url, ancho, alto)
+        if not lista:
             continue
         vistas.add(clave)
-        salida.append({"url": _agrandar(url), "alt": " ".join(str(f.get("alt") or "").split())[:200]})
+        salida.append({"url": lista, "alt": " ".join(str(f.get("alt") or "").split())[:200]})
     return salida[:limite]
 
 
