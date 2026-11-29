@@ -370,6 +370,7 @@ def test_las_fotos_verticales_se_recortan_apaisadas_o_se_descartan():
         {"url": "https://acme.com/vertical.jpg?w=400", "w": 400, "h": 710},
         {"url": "https://acme.com/vertical-firmada.jpg?w=400&s=x", "w": 400, "h": 710},
         {"url": "https://acme.com/apaisada.jpg?w=600&h=400", "w": 600, "h": 400},
+        {"url": "https://acme.com/franja.jpg?fit=crop&w=1400&h=350", "w": 1400, "h": 350},   # banner: se descarta
     ]
     assert [f["url"] for f in nota_cliente._filtrar_fotos(halladas, 10)] == [
         "https://acme.com/recorta.jpg?fit=crop&w=1200&h=675",

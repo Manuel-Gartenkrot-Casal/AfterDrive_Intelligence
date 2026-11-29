@@ -275,6 +275,9 @@ def test_en_el_cuerpo_no_van_las_que_no_se_pudieron_copiar_ni_rutas_del_servidor
                                 {"url": "/api/imagenes/def", "hubspot_url": "https://hs/def.jpg"},
                                 {"url": "https://n.com/4.jpg"}]}
     assert [im["url"] for im in hubspot.imagenes_cuerpo(nota)] == ["https://hs/def.jpg", "https://n.com/4.jpg"]
+    # La vista previa del dashboard (con sesión) sí muestra la subida: se copia a HubSpot al publicar.
+    assert [im["url"] for im in hubspot.imagenes_cuerpo(nota, locales=True)] == [
+        "/api/imagenes/abc", "https://hs/def.jpg", "https://n.com/4.jpg"]
 
 
 def test_la_descarga_valida_cada_redireccion_contra_la_red_interna(monkeypatch):

@@ -355,17 +355,19 @@ def _sin_link_usable(im: dict) -> bool:
     return str(im.get("url") or "").startswith("/") or bool(im.get("copia_fallida"))
 
 
-def imagenes_cuerpo(nota: dict, cod: str | None = None) -> list[dict]:
+def imagenes_cuerpo(nota: dict, cod: str | None = None, locales: bool = False) -> list[dict]:
     """[{url, alt, credito, epigrafe}] de las imágenes que van dentro del texto (la copia en HubSpot si
     ya se hizo). `credito` solo en las de bancos de imágenes que piden atribución; `epigrafe`, la bajada
     en el idioma `cod` (por defecto, el de la nota), si la tiene. Sin copia en HubSpot, una imagen sin
-    link usable queda afuera: mejor una foto menos que una rota."""
+    link usable queda afuera: mejor una foto menos que una rota. locales=True (vista previa del dashboard,
+    que tiene sesión): también las subidas a este servidor, que se copian a HubSpot al publicar."""
     from afterdrive.generacion.epigrafes import texto
 
     cod = cod or idioma(nota)
     resultado = []
     for im in nota.get("imagenes_cuerpo") or []:
-        if not (im.get("hubspot_url") or (im.get("url") and not _sin_link_usable(im))):
+        local = locales and str(im.get("url") or "").startswith("/")
+        if not (im.get("hubspot_url") or local or (im.get("url") and not _sin_link_usable(im))):
             continue
         item = {"url": im.get("hubspot_url") or im.get("url"), "alt": im.get("alt") or ""}
         if im.get("atribucion") and im.get("credito"):
@@ -392,12 +394,12 @@ def _figura(im: dict) -> str:
 _CREDITO_PORTADA = {"es": "Foto de portada", "pt": "Foto de capa", "en": "Cover photo"}
 
 
-def _cuerpo(html: str, nota: dict, cod: str | None = None) -> str:
+def _cuerpo(html: str, nota: dict, cod: str | None = None, locales: bool = False) -> str:
     """El cuerpo del post con sus imágenes y, si la portada pide atribución (último recurso de
     imagen_destacada: no había otra), su crédito al final: HubSpot no lo muestra en la destacada."""
     from html import escape
 
-    html = con_imagenes(html, imagenes_cuerpo(nota, cod))
+    html = con_imagenes(html, imagenes_cuerpo(nota, cod, locales))
     portada = nota.get("imagen") or {}
     se_usa = portada.get("hubspot_url") or (portada.get("url") and not _sin_link_usable(portada))   # como _imagen()
     if se_usa and portada.get("atribucion") and portada.get("credito"):
@@ -480,7 +482,7 @@ def vista_previa(nota: dict) -> dict:
         lugar = destino(nota)
     except ErrorHubSpot as e:
         lugar = {"error": str(e), "etiquetas": []}
-    partes["html"] = _cuerpo(partes["html"], nota)
+    partes["html"] = _cuerpo(partes["html"], nota, locales=True)
     return {
         **partes,
         "imagen": _imagen(nota, partes["titulo"]),

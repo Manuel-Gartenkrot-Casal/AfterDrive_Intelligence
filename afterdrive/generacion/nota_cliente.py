@@ -190,6 +190,8 @@ def _horizontal(url: str, ancho: int, alto: int) -> str | None:
     None si queda vertical (ancho y alto son los que tenía en la página)."""
     from urllib.parse import parse_qsl, urlencode
 
+    if ancho > 3 * alto:
+        return None   # una franja de banner: recortada a 16:9 sale ampliada y borrosa
     p = urlparse(url)
     q = dict(parse_qsl(p.query))
     if {k.lower() for k in q} & _FIRMAS:
