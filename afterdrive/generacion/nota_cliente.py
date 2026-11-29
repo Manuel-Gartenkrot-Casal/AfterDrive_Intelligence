@@ -235,6 +235,17 @@ def _filtrar_fotos(halladas: list[dict], limite: int) -> list[dict]:
     return salida[:limite]
 
 
+# Tienda Nube sirve cada foto en varios tamaños según el final del archivo (-480-0.webp): la página usa
+# los chicos; -1024-1024 es el más grande que publica.
+_TIENDANUBE = re.compile(r"-\d+-\d+(\.(?:webp|jpe?g|png))$", re.I)
+
+
+def _grande_tiendanube(url: str) -> str:
+    if not (urlparse(url).hostname or "").endswith("mitiendanube.com"):
+        return url
+    return _TIENDANUBE.sub(r"-1024-1024\1", url)
+
+
 def _unir_fotos(primeras: list[dict], otras: list[dict]) -> list[dict]:
     vistas = {_clave_foto(f["url"]) for f in primeras}
     return primeras + [f for f in otras if _clave_foto(f["url"]) not in vistas]
@@ -318,6 +329,7 @@ def leer_web(url: str) -> Noticia | None:
     if len(imagenes) < 3:
         # Muchas webs de empresa cargan sus fotos por código: sin abrirla en un navegador solo se ve el logo.
         imagenes = _unir_fotos(imagenes, fotos_renderizadas(url))
+    imagenes = [{**f, "url": _grande_tiendanube(f["url"])} for f in imagenes]
     print(f"  Fotos de la web del cliente: {len(imagenes)}", flush=True)
     return Noticia(id=None, titulo=titulo, cuerpo=cuerpo, url=url, fuente="Web del cliente",
                    imagen=imagenes[0] if imagenes else None, imagenes=imagenes, imagen_buscada=True, entera=True)

@@ -375,3 +375,9 @@ def test_las_fotos_verticales_se_recortan_apaisadas_o_se_descartan():
     assert [f["url"] for f in nota_cliente._filtrar_fotos(halladas, 10)] == [
         "https://acme.com/recorta.jpg?fit=crop&w=1200&h=675",
         "https://acme.com/apaisada.jpg?w=1200&h=800"]
+
+
+def test_las_fotos_de_tienda_nube_se_piden_grandes():
+    base = "https://acdn-us.mitiendanube.com/stores/006/859/125/products/7937199-1-6126"
+    assert nota_cliente._grande_tiendanube(base + "-480-0.webp") == base + "-1024-1024.webp"
+    assert nota_cliente._grande_tiendanube("https://acme.com/foto-480-0.webp") == "https://acme.com/foto-480-0.webp"
