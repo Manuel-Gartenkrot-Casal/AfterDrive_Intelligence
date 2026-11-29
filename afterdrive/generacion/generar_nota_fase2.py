@@ -179,7 +179,8 @@ def _build_user_prompt(
         partes.append(
             "## Noticias de contexto\n"
             "Son la única fuente de hechos concretos para esta nota (cifras, empresas, casos, citas).\n\n"
-            + contexto_noticias.formatear(noticias, max_chars=3500 if ajustes.compacto else 7000)
+            + contexto_noticias.formatear(noticias, max_chars=3500 if ajustes.compacto else 7000,
+                                          completa=not ajustes.compacto)
         )
     else:
         partes.append(
@@ -237,9 +238,9 @@ def _bloque_archivo(archivo: list, compacto: bool = False) -> str:
     )
 
 
-def _contexto(noticias: list, archivo: list, max_chars: int = 7000) -> str:
+def _contexto(noticias: list, archivo: list, max_chars: int = 7000, completa: bool = True) -> str:
     """Todo lo que respalda datos: las noticias de contexto y, si hay, las del archivo."""
-    texto = contexto_noticias.formatear(noticias, max_chars=max_chars)
+    texto = contexto_noticias.formatear(noticias, max_chars=max_chars, completa=completa)
     if archivo:
         texto += "\n\n## Archivo (noticias anteriores)\n" + contexto_noticias.formatear_archivo(archivo)
     return texto
@@ -674,7 +675,7 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
         noticias, _pedido(categorias, tema, indicaciones), estructura,
         publicadas=mem.titulos, angulos=mem.angulos, palabras_clave=mem.palabras_clave, tratados=mem.tratados,
         reglas=cal.reglas,
-        contexto=contexto_noticias.formatear(noticias, max_chars=5000), idioma=voz.idioma,
+        contexto=contexto_noticias.formatear(noticias, max_chars=5000, completa=not ajustes.compacto), idioma=voz.idioma,
         notas_blog=[f"{n.titulo}: {n.resumen}" if n.resumen else n.titulo for n in blog],
     )
     if plan_nota:
@@ -707,7 +708,8 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
             # Retocar con el modelo de corrección (barato) en lugar de pagar otra redacción entera.
             segundo_intento = "correccion"
             print("  Corrigiendo la nota...", flush=True)
-            articulo = correccion.corregir(anterior.texto, anterior.problemas, _contexto(noticias, archivo),
+            articulo = correccion.corregir(anterior.texto, anterior.problemas,
+                                          _contexto(noticias, archivo, completa=not ajustes.compacto),
                                            max_tokens=ajustes.max_tokens)
             if articulo is None:
                 break
@@ -753,7 +755,7 @@ def _generar_nota(categorias, clientes_ids, puntapie_url, persona, tema, regione
     # Si no llega, queda la mejor versión con su juicio en contra: no se aprueba sola.
     juicio, rondas_juez = None, 0
     if cliente:
-        contexto_cli = _contexto(noticias, [], max_chars=juez.NOTICIAS_MAX)
+        contexto_cli = _contexto(noticias, [], max_chars=juez.NOTICIAS_MAX, completa=not ajustes.compacto)
 
         def _juzgar(texto):
             print("  Juzgando la nota (editor exigente de notas de cliente)...", flush=True)

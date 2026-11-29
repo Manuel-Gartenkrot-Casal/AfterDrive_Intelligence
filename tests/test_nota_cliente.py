@@ -147,3 +147,87 @@ def test_otra_categoria_de_cliente_mantiene_las_secciones_fijas(cliente, monkeyp
     _juicios(monkeypatch, PASA)
     assert g.generar_nota(["eventos"], cliente_solo="autonautica")["success"]
     assert "Secciones fijas al final" in llamadas["system"]
+
+
+def test_la_informacion_del_cliente_llega_completa(capsys):
+    def fuentes(*largos, **extra):
+        return [Noticia(id=None, titulo=f"t{i}", cuerpo="a" * (largo - 3) + "FIN", **extra) for i, largo in enumerate(largos)]
+    texto = contexto_noticias.formatear(fuentes(8000, *[1500] * 13, entera=True))
+    assert texto.count("FIN") == 14 and "[AVISO]" not in capsys.readouterr().out
+    # Pasado el tope, las cortas siguen enteras, la larga se recorta y se avisa.
+    texto = contexto_noticias.formatear(fuentes(60000, 1000, entera=True))
+    assert texto.count("FIN") == 1 and len(texto) > 38000 and "recortada" in capsys.readouterr().out
+    # Las noticias siguen repartiendo el presupuesto de siempre.
+    assert len(contexto_noticias.formatear(fuentes(8000, 8000))) < 7500
+
+
+def test_el_juez_de_cliente_ve_todo_el_contexto(monkeypatch):
+    visto = {}
+    monkeypatch.setattr(g.juez.llm, "disponible", lambda: True)
+    monkeypatch.setattr(g.juez.llm, "completar",
+                        lambda *a, **k: visto.update(pedido=str((a, k))) or '{"pasa": true, "calificacion": 5}')
+    nota_cliente.juzgar("# Nota", "x" * 30000 + "FINAL", {"nombre": "X"}, ["casos-de-exito"])
+    assert "FINAL" in visto["pedido"]
+
+
+def test_lee_las_secciones_principales_del_mismo_sitio(monkeypatch):
+    from afterdrive.ingesta import imagen_articulo, scraper
+    paginas = {
+        "https://www.acme.com/": '<title>Acme</title><nav><a href="/nosotros">Nosotros</a></nav>'
+                                 '<a href="/s">Servicios</a><a href="/contacto">Contacto</a>'
+                                 '<a href="https://otro.com/nosotros">Nosotros</a><p>Portada</p><div>80 años</div>',
+        "https://www.acme.com/nosotros": "<p>29.000 artículos</p>",
+        "https://www.acme.com/s": "<p>Catálogo online</p>",
+    }
+    pedidas = []
+    monkeypatch.setattr(scraper, "url_publica", lambda u: True)
+    monkeypatch.setattr(scraper, "descargar", lambda u: pedidas.append(u) or paginas.get(u))
+    monkeypatch.setattr(nota_cliente, "_bajar_subpagina", lambda u, sitio: pedidas.append(u) or paginas.get(u))
+    monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: [])
+    web = nota_cliente.leer_web("https://www.acme.com/")
+    assert pedidas == list(paginas)
+    assert all(t in web.cuerpo for t in ("Portada", "80 años", "29.000 artículos", "Catálogo online"))
+    assert web.url == "https://www.acme.com/" and web.entera
+
+
+def test_portada_larga_y_pagina_caida_no_pierden_el_resto(monkeypatch):
+    from afterdrive.ingesta import imagen_articulo, scraper
+    monkeypatch.setattr(scraper, "url_publica", lambda u: True)
+    monkeypatch.setattr(scraper, "descargar", lambda u: '<a href="/nosotros">N</a><a href="/servicios">S</a>'
+                                                        "<p>" + "a" * 50000 + "</p>")
+    monkeypatch.setattr(nota_cliente, "_bajar_subpagina",
+                        lambda u, s: "<p>Somos ACME</p>" if u.endswith("nosotros") else None)
+    monkeypatch.setattr(imagen_articulo, "extraer_todas", lambda html, u: [])
+    web = nota_cliente.leer_web("https://acme.com/")
+    assert "Somos ACME" in web.cuerpo and len(web.cuerpo) <= nota_cliente.WEB_MAX + 10
+
+
+def test_subpagina_que_redirige_afuera_no_se_lee(monkeypatch):
+    import requests
+
+    from afterdrive.ingesta import scraper
+    pedidas = []
+
+    class Respuesta:
+        is_redirect, headers = True, {"location": "http://169.254.169.254/latest"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(scraper, "url_publica", lambda u: True)
+    monkeypatch.setattr(requests, "get", lambda u, **k: pedidas.append(u) or Respuesta())
+    assert nota_cliente._bajar_subpagina("https://acme.com/nosotros", "acme.com") is None
+    assert pedidas == ["https://acme.com/nosotros"]
+
+
+def test_modo_compacto_y_verificacion_de_cifras(monkeypatch):
+    from afterdrive.generacion import verificacion
+    from afterdrive.ia import llm
+    larga = [Noticia(id=None, titulo="t", cuerpo="dato. " * 2000 + "Son 45 depósitos.", entera=True)]
+    assert len(contexto_noticias.formatear(larga, max_chars=3500, completa=False)) < 3700
+    visto = []
+    monkeypatch.setattr(llm, "completar", lambda s, u, **k: visto.append(u) or '{"datos": []}')
+    verificacion._preguntar_al_modelo(["45"], larga, "")
+    assert "45 depósitos" in visto[0]

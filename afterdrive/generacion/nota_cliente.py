@@ -28,15 +28,20 @@ Diferencias con el pipeline de noticias:
 from __future__ import annotations
 
 import json
+import re
+from urllib.parse import urldefrag, urljoin, urlparse
 
 from afterdrive import carpetas
 from afterdrive.generacion import juez
-from afterdrive.generacion.contexto_noticias import Noticia
+from afterdrive.generacion.contexto_noticias import ENTERAS_MAX, Noticia, _tope_parejo
 from afterdrive.ia import redaccion
 
 MAX_RONDAS = 4          # correcciones pedidas por el juez; después queda la mejor, sin aprobar
 CASOS = "casos-de-exito"
-WEB_MAX = 8000          # chars de la página del cliente que entran como fuente
+WEB_MAX = 20000         # chars de la web del cliente (todas sus páginas) que entran como fuente
+WEB_PAGINAS = 3         # páginas internas que se leen además de la guardada
+# Las secciones que cuentan quién es la empresa y qué hace.
+_PAGINA_UTIL = re.compile(r"nosotros|empresa|qui[eé]nes|historia|about|sobre|servicios|services|servi[cç]os|soluciones", re.I)
 
 # El tono de cada persona en una nota de cliente: todas son comerciales.
 TONOS = {
@@ -74,12 +79,69 @@ def _de_entrada(e: dict) -> Noticia:
     else:
         titulo, cuerpo = e.get("titulo", ""), e.get("contenido", "")
     # Sin url: los datos de la carpeta respaldan la nota pero no van en Fuentes.
-    return Noticia(id=None, titulo=titulo, cuerpo=cuerpo, fuente="Carpeta del cliente", imagen_buscada=True)
+    return Noticia(id=None, titulo=titulo, cuerpo=cuerpo, fuente="Carpeta del cliente", imagen_buscada=True, entera=True)
+
+
+def _texto_pagina(html: str, url: str) -> str:
+    """Todo el texto visible de la página. El extractor de artículos se queda con un
+    solo bloque, y en una web de empresa la información está repartida en varios."""
+    import trafilatura
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "lxml")
+    for t in soup(["script", "style", "noscript", "nav", "header", "footer", "template"]):
+        t.decompose()
+    visible = " ".join(soup.get_text(" ").split())
+    return visible or (json.loads(trafilatura.extract(html, output_format="json", url=url) or "{}").get("text") or "")
+
+
+def _sitio(url: str) -> str:
+    return (urlparse(url).hostname or "").removeprefix("www.")
+
+
+def _bajar_subpagina(url: str, sitio: str) -> str | None:
+    """HTML de una página interna. Los links los elige la web del cliente, así que
+    cada redirección se revisa: pública y del mismo sitio (sin navegador, que las sigue solo)."""
+    import requests
+
+    from afterdrive.ingesta import scraper
+
+    for _ in range(4):
+        if _sitio(url) != sitio or not scraper.url_publica(url):
+            return None
+        try:
+            with requests.get(url, timeout=10, headers=scraper._HEADERS, allow_redirects=False, stream=True) as r:
+                if r.is_redirect:
+                    url = urljoin(url, r.headers["location"])
+                    continue
+                if not r.ok or "html" not in r.headers.get("content-type", ""):
+                    return None
+                crudo = r.raw.read(2_000_000, decode_content=True)
+                return crudo.decode(r.encoding or "utf-8", errors="replace")
+        except Exception:
+            return None
+    return None
+
+
+def _paginas_utiles(html: str, url: str) -> list[str]:
+    """Los links de la página a "Nosotros", "Servicios" y parecidas, del mismo sitio."""
+    from bs4 import BeautifulSoup
+
+    vistas = {url.rstrip("/")}
+    salida = []
+    for a in BeautifulSoup(html, "lxml").find_all("a", href=True):
+        destino = urldefrag(urljoin(url, a["href"]))[0]
+        if (_sitio(destino) != _sitio(url) or destino.rstrip("/") in vistas
+                or not _PAGINA_UTIL.search(f"{urlparse(destino).path} {a.get_text(' ', strip=True)}")):
+            continue
+        vistas.add(destino.rstrip("/"))
+        salida.append(destino)
+    return salida[:WEB_PAGINAS]
 
 
 def leer_web(url: str) -> Noticia | None:
-    """El texto y las fotos de la página del cliente, o None si no se pudo leer (se avisa)."""
-    import trafilatura
+    """El texto de la web del cliente (la página guardada y sus secciones principales)
+    y las fotos de la guardada, o None si no se pudo leer (se avisa)."""
     from bs4 import BeautifulSoup
 
     from afterdrive.ingesta import imagen_articulo, scraper
@@ -91,14 +153,24 @@ def leer_web(url: str) -> Noticia | None:
     if not html:
         print(f"  [AVISO] No se pudo leer la web del cliente: {url}", flush=True)
         return None
-    datos = json.loads(trafilatura.extract(html, output_format="json", url=url) or "{}")
     soup = BeautifulSoup(html, "lxml")
-    # Una home suele tener poco "artículo": si trafilatura no saca nada, el texto visible.
-    cuerpo = datos.get("text") or " ".join(soup.get_text(" ").split())
-    titulo = (datos.get("title") or (soup.title.get_text(strip=True) if soup.title else "") or url).strip()
+    titulo = (soup.title.get_text(strip=True) if soup.title else "") or url
+    textos = [_texto_pagina(html, url)]
+    for pagina in _paginas_utiles(html, url):
+        otro = _bajar_subpagina(pagina, _sitio(url))
+        if otro:
+            textos.append(f"({pagina}) {_texto_pagina(otro, pagina)}")
+        else:
+            print(f"  [AVISO] No se pudo leer una página de la web del cliente: {pagina}", flush=True)
+    print(f"  Web del cliente: {len(textos)} página(s) leídas", flush=True)
+    # Cada página con su parte: una portada larga no deja afuera a "Nosotros".
+    tope = _tope_parejo([len(t) for t in textos], WEB_MAX)
+    if any(len(t) > tope for t in textos):
+        print(f"  [AVISO] La web del cliente es muy larga: de cada página entran {tope} caracteres.", flush=True)
+    cuerpo = "\n\n".join(t[:tope] for t in textos)
     imagenes = imagen_articulo.extraer_todas(html, url)
-    return Noticia(id=None, titulo=titulo, cuerpo=cuerpo[:WEB_MAX], url=url, fuente="Web del cliente",
-                   imagen=imagenes[0] if imagenes else None, imagenes=imagenes, imagen_buscada=True)
+    return Noticia(id=None, titulo=titulo, cuerpo=cuerpo, url=url, fuente="Web del cliente",
+                   imagen=imagenes[0] if imagenes else None, imagenes=imagenes, imagen_buscada=True, entera=True)
 
 
 def material(cliente: dict, entradas_ids: list[str] | None = None, col=None) -> list[Noticia]:
@@ -114,7 +186,7 @@ def material(cliente: dict, entradas_ids: list[str] | None = None, col=None) -> 
                                   ", ".join(cliente.get("productos") or [])) if x)
     if ficha:
         fuentes.insert(0, Noticia(id=None, titulo=f"Ficha de {cliente.get('nombre', '')}", cuerpo=ficha,
-                                  fuente="Carpeta del cliente", imagen_buscada=True))
+                                  fuente="Carpeta del cliente", imagen_buscada=True, entera=True))
     web = leer_web(cliente.get("url") or "")
     return ([web] if web else []) + fuentes
 
@@ -195,7 +267,9 @@ _FORMATO_CASO = ("- Estructura de caso de éxito: el cliente, el desafío, lo qu
 def juzgar(texto: str, contexto: str, cliente: dict, categorias: list[str], reglas_=(), piezas_=None) -> dict:
     extra = _JUEZ_CLIENTE.format(nombre=cliente.get("nombre", ""),
                                  formato=_FORMATO_CASO if CASOS in categorias else "")
-    juicio = juez.juzgar(texto, contexto, reglas_, piezas=piezas_, estricto=True, extra_system=extra)
+    # El editor ve lo mismo que el redactor: todo, más los encabezados de cada fuente.
+    juicio = juez.juzgar(texto, contexto, reglas_, piezas=piezas_, estricto=True, extra_system=extra,
+                         max_contexto=ENTERAS_MAX + 8000)
     # Más exigente que el pipeline de noticias: sin calificación 4 no pasa, diga lo que diga.
     if not juicio.get("error") and juicio.get("pasa") and juicio.get("calificacion", 0) < 4:
         juicio = {**juicio, "pasa": False,

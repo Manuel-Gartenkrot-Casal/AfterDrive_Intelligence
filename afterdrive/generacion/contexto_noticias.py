@@ -98,6 +98,7 @@ class Noticia:
     imagen: dict | None = None     # {"url", "alt"}: la foto del artículo (imagen_articulo.extraer)
     imagen_buscada: bool = False   # ya se intentó sacarla (aunque no tuviera): no se vuelve a descargar
     imagenes: list[dict] | None = None   # todas las fotos del artículo; None = scrapeado antes de guardarlas
+    entera: bool = False           # información de un cliente: va completa, no se reparte un presupuesto chico
     refrescable: bool = True       # su `imagen` es la principal de la página: si deja de responder se relee
     liberada: bool = False         # solo alimentó notas rechazadas: vuelve a contar como no usada
     antiguedad_dias: int | None = None   # solo las del archivo: días desde su fecha
@@ -241,7 +242,22 @@ def _texto_ficha(f: dict) -> str:
     return "\n".join(partes)
 
 
-def formatear(noticias: list[Noticia], max_chars: int = 7000) -> str:
+ENTERAS_MAX = 40000   # chars de información de un cliente que entran a cada prompt
+
+
+def _tope_parejo(largos: list[int], total: int) -> int:
+    """El tope por fuente para que todo sume como mucho `total`: las cortas entran
+    enteras y lo que les sobra se reparte entre las largas."""
+    resto = total
+    for i, largo in enumerate(sorted(largos)):
+        parte = resto // (len(largos) - i)
+        if largo > parte:
+            return parte
+        resto -= largo
+    return max(largos, default=0)
+
+
+def formatear(noticias: list[Noticia], max_chars: int = 7000, completa: bool = True) -> str:
     """Bloque de contexto para el prompt, repartiendo el presupuesto entre las noticias.
 
     Con ficha va la ficha y un extracto corto del cuerpo (para matices y citas);
@@ -250,6 +266,14 @@ def formatear(noticias: list[Noticia], max_chars: int = 7000) -> str:
     if not noticias:
         return ""
     por_noticia = max(400, max_chars // len(noticias))
+    # La información de un cliente va completa hasta ENTERAS_MAX. Con completa=False
+    # (modelo local de contexto chico) se reparte max_chars como siempre.
+    if completa and all(n.entera for n in noticias):
+        por_noticia = _tope_parejo([len(n.cuerpo or "") for n in noticias], ENTERAS_MAX)
+    recortadas = [n.titulo for n in noticias if n.entera and len(" ".join((n.cuerpo or "").split())) > por_noticia]
+    if recortadas:
+        print(f"  [AVISO] Información del cliente recortada a {por_noticia} caracteres por fuente: "
+              + ", ".join(recortadas)[:300], flush=True)
     bloques = []
     for i, n in enumerate(noticias, 1):
         origen = " | ".join(x for x in (n.fuente, n.url) if x)

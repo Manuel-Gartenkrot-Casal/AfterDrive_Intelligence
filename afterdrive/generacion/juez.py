@@ -115,7 +115,7 @@ def _lista(valor) -> list:
     return list(valor) if isinstance(valor, list) else []
 
 
-def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=False, extra_system="") -> dict:
+def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=False, extra_system="", max_contexto: int = NOTICIAS_MAX) -> dict:
     """Juicio del editor crítico. Siempre devuelve un dict; con "error" si no se pudo juzgar.
 
     `extra_system`: criterios que se suman al editor (las notas de cliente, nota_cliente.py)."""
@@ -126,7 +126,7 @@ def juzgar(nota: str, noticias_texto: str, reglas=(), *, piezas=None, estricto=F
         user += "## Lo que el equipo viene corrigiendo (respetalo al juzgar)\n" + \
                 "\n".join(f"- {r}" for r in reglas) + "\n\n"
     user += _checklist_alephee(piezas) + "\n\n"
-    user += f"## Noticias de contexto\n{(noticias_texto or '')[:NOTICIAS_MAX]}\n\n## Nota a juzgar\n{nota}"
+    user += f"## Noticias de contexto\n{(noticias_texto or '')[:max_contexto]}\n\n## Nota a juzgar\n{nota}"
     # 2500 y un reintento: el razonamiento cuenta en la salida y con 1000 la respuesta se cortaba sin JSON
     # (20/11: cortaba la comparación de Prompt IA y dejaba notas sin juicio).
     for intento in range(2):

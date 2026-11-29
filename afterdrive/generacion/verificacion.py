@@ -31,6 +31,8 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlparse
 
+from afterdrive.generacion.contexto_noticias import ENTERAS_MAX
+
 # Nombres que pueden aparecer sin estar en las noticias: la casa y las
 # plataformas que las reglas de redacción piden nombrar.
 SIEMPRE_PERMITIDOS = ("alephee", "afterdrive", "mercado libre", "mercadolibre", "tecdoc", "amazon", "google")
@@ -174,9 +176,12 @@ def _preguntar_al_modelo(pendientes: list[str], noticias, extra: str) -> dict[st
     from afterdrive.ia.lm_studio import _extraer_json
 
     bloques = []
+    # La información de un cliente se mira completa, como la vio el redactor.
+    entera = ENTERAS_MAX // max(1, len(noticias))
     for i, n in enumerate(noticias, 1):
         ficha = getattr(n, "ficha", None)
-        cuerpo = json.dumps(ficha, ensure_ascii=False) if ficha else (n.cuerpo or "")[:2500]
+        limite = max(2500, entera) if getattr(n, "entera", False) else 2500
+        cuerpo = json.dumps(ficha, ensure_ascii=False) if ficha else (n.cuerpo or "")[:limite]
         bloques.append(f"[{i}] {n.titulo}\n{cuerpo}")
     if extra:
         bloques.append(f"[otros] {extra[:1500]}")
