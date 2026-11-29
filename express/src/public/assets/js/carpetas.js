@@ -3,29 +3,81 @@
    global y se cargan en orden; ver el final de index.html.
 
    Las carpetas son los clientes de /api/fase2/clientes. Lo que se sube va a
-   /api/carpetas/<slug>/(datos|eventos). */
-
-function _slugCarpeta() { return $('carpeta-cliente').value; }
+   /api/carpetas/<slug>/(datos|eventos). Lo que llega por el formulario trae
+   respuesta_id y se muestra agrupado, una hoja por respuesta. */
 
 var _clientesCarpetas = [];   // los de /api/fase2/clientes: de acá sale la web de cada uno
+var _slugElegido = '';
+
+function _slugCarpeta() { return _slugElegido; }
+
+// El color de cada cliente sale de su slug: siempre el mismo, sin guardarlo.
+// Seis tonos bien distintos: con el ángulo libre, clientes vecinos salían casi iguales.
+var _TONOS_CLIENTE = [348, 262, 174, 212, 28, 140];
+function _tono(slug) {
+  var n = 0;
+  for (var i = 0; i < slug.length; i++) n = (n * 31 + slug.charCodeAt(i)) % 9973;
+  return _TONOS_CLIENTE[n % _TONOS_CLIENTE.length];
+}
+
+function _sigla(nombre) {
+  var p = nombre.trim().split(/\s+/);
+  return (p.length > 1 ? p[0][0] + p[1][0] : nombre.slice(0, 2)).toUpperCase();
+}
 
 async function cargarClientesCarpetas(elegir) {
-  var sel = $('carpeta-cliente');
-  var actual = elegir || sel.value;
   _opcionesGenerar();
   try {
     var d = await pedir('/api/fase2/clientes');
-    var lista = (d.clientes || []).slice().sort(function(a, b) { return a.nombre.localeCompare(b.nombre); });
-    _clientesCarpetas = lista;
-    sel.innerHTML = '<option value="">Elegí un cliente</option>' + lista.map(function(c) {
-      return '<option value="' + escHtml(c.slug) + '" translate="no">' + escHtml(c.nombre) + '</option>';
-    }).join('');
-    sel.value = lista.some(function(c) { return c.slug === actual; }) ? actual : '';
+    _clientesCarpetas = (d.clientes || []).slice().sort(function(a, b) { return a.nombre.localeCompare(b.nombre); });
+    var quiero = elegir || _slugElegido;
+    _slugElegido = _clientesCarpetas.some(function(c) { return c.slug === quiero; }) ? quiero : '';
   } catch (e) {
     showToast('No se pudieron cargar los clientes: ' + e.message, 'error');
   }
+  pintarClientes();
   await cargarCarpeta();
 }
+
+function pintarClientes() {
+  var busco = $('carpeta-buscar').value.trim().toLowerCase();
+  var lista = _clientesCarpetas.filter(function(c) { return c.nombre.toLowerCase().indexOf(busco) >= 0; });
+  $('carpeta-lista').innerHTML = lista.length ? lista.map(function(c) {
+    var web = (c.url || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+    return '<li><button type="button" class="carpeta-cliente" data-slug="' + escHtml(c.slug) + '" aria-current="' + (c.slug === _slugElegido) + '"'
+      + ' style="--tono:' + _tono(c.slug) + '" onclick="elegirCliente(this.dataset.slug)">'
+      + '<span class="carpeta-sigla" aria-hidden="true" translate="no">' + escHtml(_sigla(c.nombre)) + '</span>'
+      + '<span><strong translate="no">' + escHtml(c.nombre) + '</strong>'
+      + (web ? '<small translate="no">' + escHtml(web) + '</small>' : '<small>Sin web cargada</small>')
+      + '</span></button></li>';
+  }).join('') : '<li class="carpeta-nadie">' + (_clientesCarpetas.length ? 'Ningún cliente coincide.' : 'Todavía no hay clientes. Creá el primero abajo.') + '</li>';
+}
+
+function elegirCliente(slug) {
+  _slugElegido = slug;
+  $('carpeta-fb-generar').textContent = '';
+  $('carpeta-fb-generar').className = 'feedback';
+  $('carpeta-lista').querySelectorAll('.carpeta-cliente').forEach(function(b) { b.setAttribute('aria-current', b.dataset.slug === slug); });
+  cargarCarpeta();
+  // En pantallas angostas la carpeta queda debajo de la lista: se la trae a la vista.
+  if (window.matchMedia('(max-width: 900px)').matches) $('carpeta-hoja').scrollIntoView({block: 'start'});
+}
+
+function verPestanaCarpeta(cual) {
+  ['datos', 'eventos'].forEach(function(t) {
+    var activa = t === cual;
+    $('carpeta-tab-' + t).setAttribute('aria-selected', activa);
+    $('carpeta-tab-' + t).tabIndex = activa ? 0 : -1;
+    $('carpeta-panel-' + t).hidden = !activa;
+  });
+}
+
+document.querySelector('.carpeta-pestanas').addEventListener('keydown', function(ev) {
+  if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+  var otra = $('carpeta-tab-datos').getAttribute('aria-selected') === 'true' ? 'eventos' : 'datos';
+  verPestanaCarpeta(otra);
+  $('carpeta-tab-' + otra).focus();
+});
 
 async function crearCarpeta(ev) {
   ev.preventDefault();
@@ -36,6 +88,7 @@ async function crearCarpeta(ev) {
       body: JSON.stringify({nombre: campo.value.trim()})
     });
     campo.value = '';
+    $('carpeta-buscar').value = '';
     showToast('Carpeta creada', 'success');
     await cargarClientesCarpetas(d.cliente.slug);
   } catch (e) {
@@ -45,42 +98,93 @@ async function crearCarpeta(ev) {
 
 async function cargarCarpeta(mantenerAviso) {
   var slug = _slugCarpeta();
-  $('carpeta-paneles').disabled = !slug;
-  if (mantenerAviso !== true) ['datos', 'eventos'].forEach(function(t) { $('carpeta-fb-' + t).textContent = ''; });
   var cliente = _clientesCarpetas.find(function(c) { return c.slug === slug; });
+  $('carpeta-paneles').disabled = !slug;
+  $('carpeta-sin-elegir').hidden = !!slug;
+  if (mantenerAviso !== true) ['datos', 'eventos'].forEach(function(t) {
+    $('carpeta-fb-' + t).textContent = '';
+    $('carpeta-agregar-' + t).open = false;
+  });
+  $('carpeta-hoja').style.setProperty('--tono', slug ? _tono(slug) : 260);
+  $('carpeta-nombre').textContent = cliente ? cliente.nombre : '';
+  $('carpeta-sigla').textContent = cliente ? _sigla(cliente.nombre) : '';
   $('carpeta-web').value = (cliente && cliente.url) || '';
-  if (!slug) { _pintarCarpeta({datos: [], eventos: []}, true); return; }
+  if (!slug) { _pintarCarpeta({datos: [], eventos: []}); return; }
   try {
-    _pintarCarpeta(await pedir('/api/carpetas/' + encodeURIComponent(slug)));
+    var d = await pedir('/api/carpetas/' + encodeURIComponent(slug));
+    if (slug === _slugCarpeta()) _pintarCarpeta(d);   // se eligió otro mientras cargaba
   } catch (e) {
     showToast('No se pudo abrir la carpeta: ' + e.message, 'error');
   }
 }
 
-function _pintarCarpeta(d, sinCliente) {
-  var vacio = sinCliente ? 'Elegí un cliente para ver su carpeta.' : null;
+function _pintarCarpeta(d) {
   $('carpeta-n-datos').textContent = d.datos.length;
   $('carpeta-n-eventos').textContent = d.eventos.length;
-  $('carpeta-datos').innerHTML = d.datos.length ? d.datos.map(function(x) {
-    return _filaCarpeta(x, x.titulo, x.contenido,
-      '<span>Cargado el</span> <span translate="no">' + new Date(x.creado_en).toLocaleDateString(localeUI()) + '</span>');
-  }).join('') : '<div class="fuentes-vacio"><span>' + (vacio || 'Todavía no hay datos de este cliente.') + '</span></div>';
-  $('carpeta-eventos').innerHTML = d.eventos.length ? d.eventos.map(function(x) {
+
+  var respuestas = new Map(), sueltos = [];
+  d.datos.forEach(function(x) {
+    if (!x.respuesta_id) { sueltos.push(x); return; }
+    if (!respuestas.has(x.respuesta_id)) respuestas.set(x.respuesta_id, []);
+    respuestas.get(x.respuesta_id).push(x);
+  });
+  var hojas = Array.from(respuestas.values()).map(_hojaRespuesta).join('')
+    + sueltos.map(function(x) { return '<article class="carpeta-bloque">' + _filaCarpeta(x, x.titulo, x.contenido, _cargado(x), true) + '</article>'; }).join('');
+  $('carpeta-datos').innerHTML = hojas || '<p class="carpeta-vacio">Todavía no hay datos de este cliente.</p>';
+
+  $('carpeta-eventos').innerHTML = d.eventos.map(function(x) {
     var fecha = new Date(x.fecha + 'T00:00:00Z').toLocaleDateString(localeUI(), {timeZone: 'UTC'});
-    return _filaCarpeta(x, x.nombre, x.descripcion,
-      '<span translate="no">' + fecha + (x.lugar ? ' · ' + escHtml(x.lugar) : '') + '</span>');
-  }).join('') : '<div class="fuentes-vacio"><span>' + (vacio || 'Todavía no hay eventos de este cliente.') + '</span></div>';
+    var meta = '<span translate="no">' + fecha + (x.lugar ? ' · ' + escHtml(x.lugar) : '') + '</span>';
+    return '<article class="carpeta-bloque">' + _filaCarpeta(x, x.nombre, x.descripcion, meta, true) + '</article>';
+  }).join('') || '<p class="carpeta-vacio">Todavía no hay eventos de este cliente.</p>';
+  contarElegidas();
 }
 
-function _filaCarpeta(x, titulo, texto, meta) {
-  return '<div class="fuente-fila carpeta-fila">'
-    + '<input type="checkbox" class="carpeta-elegir" value="' + escHtml(x.id) + '" aria-label="Usar en la nota: ' + escHtml(titulo) + '">'
-    + '<div class="fuente-info"><div class="fuente-url" translate="no">' + escHtml(titulo) + '</div>'
+function _cargado(x) {
+  return '<span>Cargado el</span> <span translate="no">' + new Date(x.creado_en).toLocaleDateString(localeUI()) + '</span>';
+}
+
+// Una respuesta del formulario: las preguntas en el orden en que llegaron.
+function _hojaRespuesta(filas) {
+  filas = filas.slice().sort(function(a, b) { return a.creado_en.localeCompare(b.creado_en); });
+  var ok = filas[0].autorizado !== false;
+  return '<article class="carpeta-bloque' + (ok ? '' : ' sin-permiso') + '">'
+    + '<header class="carpeta-bloque-cab">'
+    + (ok ? '<input type="checkbox" class="carpeta-elegir-todo" aria-label="Usar toda la respuesta">' : '')
+    + '<h4>Respuesta del formulario</h4><small>' + _cargado(filas[0]) + '</small>'
+    + '<span class="carpeta-sello' + (ok ? '">Autorizada' : ' no">Sin autorización') + '</span></header>'
+    + (ok ? '' : '<p class="carpeta-nota-permiso">El cliente no autorizó publicarla: no entra en ninguna nota.</p>')
+    + filas.map(function(x) {
+      var titulo = x.titulo.replace(/^Formulario: /, '').replace(/ \(sin autorización\)$/, '');
+      // El contenido empieza con la pregunta completa, salvo en las partes 2 en adelante.
+      var sigue = /\((?:[2-9]|\d\d+)\/\d+\)$/.test(titulo);
+      var texto = sigue ? x.contenido : x.contenido.slice(x.contenido.indexOf('\n') + 1);
+      return _filaCarpeta(x, titulo, texto, '', ok);
+    }).join('')
+    + '</article>';
+}
+
+function _filaCarpeta(x, titulo, texto, meta, elegible) {
+  return '<div class="carpeta-fila">'
+    + (elegible ? '<input type="checkbox" class="carpeta-elegir" value="' + escHtml(x.id) + '" aria-label="Usar en la nota: ' + escHtml(titulo) + '">' : '<span></span>')
+    + '<div><h5 translate="no">' + escHtml(titulo) + '</h5>'
     + (texto ? '<p class="carpeta-texto" translate="no">' + escHtml(texto) + '</p>' : '')
-    + '<div class="fuente-meta">' + meta + '</div></div>'
+    + (meta ? '<div class="carpeta-meta">' + meta + '</div>' : '') + '</div>'
     + '<button type="button" class="icon-btn" title="Eliminar" aria-label="Eliminar" onclick="borrarDeCarpeta(\'' + encArg(x.id) + '\')">✕</button>'
     + '</div>';
 }
+
+function contarElegidas() {
+  $('carpeta-elegidas').textContent = document.querySelectorAll('.carpeta-elegir:checked').length;
+}
+
+$('carpeta-hoja').addEventListener('change', function(ev) {
+  var c = ev.target;
+  if (c.classList.contains('carpeta-elegir-todo')) {
+    c.closest('.carpeta-bloque').querySelectorAll('.carpeta-elegir').forEach(function(x) { x.checked = c.checked; });
+  }
+  if (c.type === 'checkbox') contarElegidas();
+});
 
 async function subirCarpeta(ev, tipo) {
   ev.preventDefault();
@@ -129,6 +233,7 @@ async function guardarWebCarpeta(ev) {
     });
     var c = _clientesCarpetas.find(function(x) { return x.slug === slug; });
     if (c) c.url = url;
+    pintarClientes();
     showToast(url ? 'Web guardada' : 'Web borrada', 'success');
   } catch (e) {
     showToast('No se pudo guardar la web: ' + e.message, 'error');

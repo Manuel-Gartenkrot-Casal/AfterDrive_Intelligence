@@ -1172,9 +1172,13 @@ def test_propuesta_que_baja_de_ocho_a_seis_muestra_comparacion_y_no_se_activa(pa
 def test_carpeta_de_cliente_guarda_datos_y_eventos(pagina):
     pagina.click('.sidebar a[data-seccion="clientes"]')
     expect(pagina.locator("#dato-titulo")).to_be_disabled()   # sin cliente elegido no se carga nada
-    pagina.locator('#carpeta-cliente option[value="acme"]').wait_for(state="attached")
-    pagina.select_option("#carpeta-cliente", "acme")
+    pagina.fill("#carpeta-buscar", "zzz")
+    expect(pagina.locator("#carpeta-lista")).to_contain_text("Ningún cliente coincide.")
+    pagina.fill("#carpeta-buscar", "acm")
+    pagina.click('#carpeta-lista button[data-slug="acme"]')
+    expect(pagina.locator("#carpeta-nombre")).to_have_text("ACME Autopartes")
     expect(pagina.locator("#dato-titulo")).to_be_enabled()
+    pagina.click("#carpeta-agregar-datos summary")
 
     pagina.fill("#dato-titulo", "Contacto comercial")
     pagina.fill("#dato-contenido", "Ana Gómez, gerenta de compras")
@@ -1183,6 +1187,10 @@ def test_carpeta_de_cliente_guarda_datos_y_eventos(pagina):
     expect(fila).to_contain_text("Ana Gómez, gerenta de compras")
     expect(pagina.locator("#carpeta-fb-datos")).to_have_text("Guardado.")
 
+    fila.locator(".carpeta-elegir").check()
+    expect(pagina.locator("#carpeta-elegidas")).to_have_text("1")
+    pagina.click("#carpeta-tab-eventos")
+    pagina.click("#carpeta-agregar-eventos summary")
     pagina.fill("#evento-nombre", "Lanzamiento en Automechanika")
     pagina.fill("#evento-fecha", "2026-12-03")
     pagina.fill("#evento-lugar", "Buenos Aires")
@@ -1200,4 +1208,5 @@ def test_carpeta_de_cliente_guarda_datos_y_eventos(pagina):
     # En portugués se traduce la interfaz, no lo que se cargó.
     elegir_idioma(pagina, "pt")
     expect(pagina.locator("#carpetas-title")).to_have_text("Pastas de clientes")
+    pagina.click("#carpeta-tab-datos")
     expect(fila).to_contain_text("Contacto comercial")
